@@ -188,6 +188,17 @@ class EventEmailsIntegrationTest {
     }
 
     @Test
+    fun `a name with line breaks or too long for a subject still gets its e-mail`() {
+        organizations.names[tenant.value] = "Metalúrgica\r\nExemplo " + "x".repeat(200)
+
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+
+        val email = awaitDelivery(consultantEmail, "assessment-submitted")
+        assertThat(email.subject).startsWith("Metalúrgica Exemplo xxx").endsWith(" submeteu a avaliação")
+        assertThat(email.subject.length).isLessThanOrEqualTo(200)
+    }
+
+    @Test
     fun `a submitted assessment tells the organization's consultants`() {
         publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
 

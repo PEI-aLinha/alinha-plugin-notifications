@@ -83,7 +83,9 @@ class EventEmails(
     private fun claim(key: String): Boolean =
         handled.claim(UUID.randomUUID(), tenants.current().value, key, Instant.now()) == 1
 
-    private fun organizationName(): String = organizations.currentProfile()?.name ?: UNNAMED_ORGANIZATION
+    /** Fit for a subject line, which takes no line break and has a length limit: a bad name must not lose the e-mail. */
+    private fun organizationName(): String =
+        organizations.currentProfile()?.name?.replace(BLANKS, " ")?.trim()?.take(MAX_NAME) ?: UNNAMED_ORGANIZATION
 
     /** The client in the consultant area (`/portfolio/:org`, whose slug is the tenant id, ADR 0006). */
     private fun clientLink(tenant: TenantId) = "$base/portfolio/${tenant.value}"
@@ -91,6 +93,10 @@ class EventEmails(
     private fun params(organization: String, link: String) = mapOf("organization" to organization, "link" to link)
 
     private companion object {
+        /** Any run of spaces, line breaks and other control characters. */
+        val BLANKS = Regex("[\\s\\p{Cc}\\p{Zl}\\p{Zp}]+")
+        /** Leaves room for the rest of the longest subject within EmailTemplates' limit. */
+        const val MAX_NAME = 150
         const val RESPONSIBLE = "responsible"
         const val CONSULTANT_ASSIGNED = "consultant-assigned"
         const val CONSULTANT_ASSIGNED_OFFICER = "consultant-assigned-officer"
