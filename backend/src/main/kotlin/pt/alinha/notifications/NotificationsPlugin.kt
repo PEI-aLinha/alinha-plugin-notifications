@@ -14,7 +14,8 @@ class NotificationsPlugin : AlinhaPlugin {
         kind = PluginKind.FEATURE,
         version = "0.1.0",
         publishes = setOf(),
-        consumes = setOf(),
+        // E-mails about these events (alinha#217): EventEmails.
+        consumes = setOf("ConsultantAssigned", "AssessmentSubmitted"),
         permissions = setOf(),
     )
 }

@@ -12,6 +12,10 @@ dependencies {
 
     implementation(project(":plugin-api"))
     implementation(project(":core"))
+    // Only these plugins' `.events` (and organization's `.api` for the organization's name), for the e-mails their
+    // events send (alinha#217). Neither depends on this plugin, so there is no cycle; ModularityTest holds it there.
+    implementation(project(":organization"))
+    implementation(project(":assessment"))
 
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.data.jpa)
