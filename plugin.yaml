@@ -6,5 +6,7 @@ version: 0.1.0
 # Where this repo lives as a submodule inside the main repo (PEI-aLinha/alinha)
 path: plugins/feature/notifications
 publishes: []     # events it publishes (e.g. AssessmentSubmitted)
-consumes: []      # events it consumes
+consumes:         # events it consumes: e-mails (alinha#217)
+  - ConsultantAssigned
+  - AssessmentSubmitted
 permissions: []   # RBAC resources (e.g. assessment:read, assessment:edit)
