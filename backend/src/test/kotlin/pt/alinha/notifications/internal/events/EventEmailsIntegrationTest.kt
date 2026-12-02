@@ -150,6 +150,44 @@ class EventEmailsIntegrationTest {
     }
 
     @Test
+    fun `two deliveries of one event at once send each e-mail once`() {
+        val event = consultantAssigned()
+
+        // One transaction, two publications: both listeners run in parallel.
+        tx.executeWithoutResult { repeat(2) { events.publishEvent(event) } }
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).hasSize(2) }
+    }
+
+    @Test
+    fun `an event whose e-mails fail to queue is not recorded, so its redelivery sends them`() {
+        val event = consultantAssigned()
+        val working = members.byTenant.getValue(tenant.value)
+        members.byTenant[tenant.value] = listOf(FakeTenantMembership.member("ana", "not an address", "responsible"))
+        publish(event)
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).isEmpty() }
+
+        members.byTenant[tenant.value] = working
+        publish(event)
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        awaitDelivery(consultantEmail, "consultant-assigned")
+    }
+
+    @Test
+    fun `a consultant without an address does not stop the Designated Officer's e-mail`() {
+        consultants.byTenant[tenant.value] = emptyMap()
+
+        publish(consultantAssigned())
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        assertThat(deliveries()).hasSize(1)
+    }
+
+    @Test
     fun `a submitted assessment tells the organization's consultants`() {
         publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
 
@@ -175,6 +213,23 @@ class EventEmailsIntegrationTest {
             ) == 1
         }
         assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
+    fun `each organization's event reaches its own consultant only`() {
+        val other = TenantId(UUID.randomUUID())
+        val otherEmail = "joao-${UUID.randomUUID()}@alinha.test"
+        consultants.byTenant[other.value] = mapOf("other-consultant" to otherEmail)
+        organizations.names[other.value] = "Outra Empresa"
+
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+        publish(AssessmentSubmitted(other, UUID.randomUUID(), UUID.randomUUID()))
+
+        awaitDelivery(consultantEmail, "assessment-submitted")
+        val seenByOther = { tenants.runAs(other) { tx.execute { deliveries.findAll() }!! } }
+        await().atMost(Duration.ofSeconds(10)).until { seenByOther().isNotEmpty() }
+        assertThat(seenByOther().map { it.recipient }).containsExactly(otherEmail)
+        assertThat(deliveries().map { it.recipient }).containsExactly(consultantEmail)
     }
 
     @Test

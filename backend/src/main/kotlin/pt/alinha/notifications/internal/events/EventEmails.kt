@@ -15,6 +15,8 @@ import pt.alinha.notifications.internal.AsyncConfig
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.events.ConsultantAssigned
 import pt.alinha.pluginapi.TenantId
+import java.time.Instant
+import java.util.UUID
 
 /**
  * The e-mails other plugins' events send (alinha#217; notifications#3, #4), in European Portuguese. The recipe of
@@ -25,8 +27,8 @@ import pt.alinha.pluginapi.TenantId
  * outside the transaction, since it may take seconds.
  *
  * Idempotent: each event is recorded in `event_email` in the transaction that queues its e-mails, so a redelivery
- * sends nothing. A failure (identity provider down, a concurrent duplicate) propagates: the publication stays
- * incomplete and nothing is queued.
+ * sends nothing, even when two deliveries run at once. A failure (identity provider down) propagates: the
+ * publication stays incomplete and nothing is queued.
  */
 @Component
 class EventEmails(
@@ -51,7 +53,7 @@ class EventEmails(
         val consultant = consultants.consultantEmails()[event.consultantId]
         val officers = members.members().filter { it.role == RESPONSIBLE }.mapNotNull { it.email }
         tx.executeWithoutResult {
-            handled.save(EventEmail(key))
+            if (!claim(key)) return@executeWithoutResult
             val organization = organizationName()
             if (consultant == null) log.info("Consultant {} has no e-mail: assignment not sent", event.consultantId)
             consultant?.let { emails.send(it, CONSULTANT_ASSIGNED, params(organization, clientLink(event.tenantId))) }
@@ -67,14 +69,19 @@ class EventEmails(
         if (alreadyHandled(key)) return@runAs
         val recipients = consultants.consultantEmails().values
         tx.executeWithoutResult {
-            handled.save(EventEmail(key))
+            if (!claim(key)) return@executeWithoutResult
             if (recipients.isEmpty()) log.info("Assessment {} submitted, but its organization has no consultant e-mail", event.assessmentId)
             val organization = organizationName()
             recipients.forEach { emails.send(it, ASSESSMENT_SUBMITTED, params(organization, clientLink(event.tenantId))) }
         }
     }
 
+    /** Only spares the calls to the identity provider on a redelivery; [claim] is what decides. */
     private fun alreadyHandled(key: String): Boolean = tx.execute { handled.existsByEventKey(key) } == true
+
+    /** Takes the event, in the transaction that queues its e-mails: false when another delivery already has. */
+    private fun claim(key: String): Boolean =
+        handled.claim(UUID.randomUUID(), tenants.current().value, key, Instant.now()) == 1
 
     private fun organizationName(): String = organizations.currentProfile()?.name ?: UNNAMED_ORGANIZATION
 
