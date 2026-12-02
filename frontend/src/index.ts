@@ -1,5 +1,4 @@
 import { definePlugin } from '@alinha/plugin-sdk'
-import { Bell } from 'lucide-react'
 import { NotificationsPage } from './pages/NotificationsPage'
 
 /**
@@ -9,6 +8,10 @@ import { NotificationsPage } from './pages/NotificationsPage'
  *   area 'consultant' → /portfolio/:org/<path>
  * User-visible text (title, label) is in European Portuguese, plain language
  * (UI requirement in the technical report). Paths are in English.
+ *
+ * No menu entry: in the prototype notifications open from a bell in the header, for every role, and are not a page
+ * of the side menu (alinha#209). The page has no `resource` either: each person reads their own notifications, and
+ * this plugin declares no permission (plugin.yaml). The shell's menu test allow-lists it.
  */
 export default definePlugin({
   id: 'notifications',
@@ -18,7 +21,4 @@ export default definePlugin({
       { path: 'notifications', handle: { title: 'Notificações' }, Component: NotificationsPage },
     ],
   },
-  nav: [
-    { label: 'Notificações', path: 'notifications', area: 'client', icon: Bell, order: 90 },
-  ],
 })
