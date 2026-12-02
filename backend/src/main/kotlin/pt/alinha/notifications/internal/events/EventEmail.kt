@@ -9,7 +9,7 @@ import pt.alinha.core.tenant.TenantOwnedEntity
 import java.time.Instant
 import java.util.UUID
 
-/** An event already turned into e-mails, so a redelivery sends nothing twice. Ids only in [eventKey]. */
+/** An event already turned into e-mails, so a redelivery sends nothing twice. Ids and its instant only in [eventKey]. */
 @Entity
 @Table(schema = "notifications", name = "event_email")
 class EventEmail(

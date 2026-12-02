@@ -128,6 +128,28 @@ class EventEmailsIntegrationTest {
     }
 
     @Test
+    fun `assigning the same consultant again later tells them again`() {
+        val first = consultantAssigned()
+
+        publish(first)
+        publish(first.copy(occurredAt = first.occurredAt.plusSeconds(60)))
+
+        await().atMost(Duration.ofSeconds(10)).until { deliveries().count { it.recipient == consultantEmail } == 2 }
+    }
+
+    @Test
+    fun `the same submission delivered twice sends the e-mail once`() {
+        val event = AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID())
+
+        publish(event)
+        awaitDelivery(consultantEmail, "assessment-submitted")
+        publish(event)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).hasSize(1) }
+    }
+
+    @Test
     fun `a submitted assessment tells the organization's consultants`() {
         publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
 
@@ -141,13 +163,15 @@ class EventEmailsIntegrationTest {
         consultants.byTenant[tenant.value] = emptyMap()
         val assessment = UUID.randomUUID()
 
-        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), assessment))
+        val event = AssessmentSubmitted(tenant, UUID.randomUUID(), assessment)
+
+        publish(event)
 
         // Marked as handled: a retry later would not send it twice either.
         await().atMost(Duration.ofSeconds(10)).until {
             jdbc.queryForObject(
                 "select count(*) from notifications.event_email where event_key = ?", Int::class.java,
-                "AssessmentSubmitted:$assessment",
+                "AssessmentSubmitted:$assessment:${event.occurredAt}",
             ) == 1
         }
         assertThat(deliveries()).isEmpty()

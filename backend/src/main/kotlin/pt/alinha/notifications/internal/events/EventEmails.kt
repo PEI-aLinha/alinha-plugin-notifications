@@ -46,7 +46,7 @@ class EventEmails(
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
     fun on(event: ConsultantAssigned) = tenants.runAs(event) {
-        val key = "ConsultantAssigned:${event.organizationId}:${event.consultantId}"
+        val key = "ConsultantAssigned:${event.organizationId}:${event.consultantId}:${event.occurredAt}"
         if (alreadyHandled(key)) return@runAs
         val consultant = consultants.consultantEmails()[event.consultantId]
         val officers = members.members().filter { it.role == RESPONSIBLE }.mapNotNull { it.email }
@@ -63,7 +63,7 @@ class EventEmails(
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
     fun on(event: AssessmentSubmitted) = tenants.runAs(event) {
-        val key = "AssessmentSubmitted:${event.assessmentId}"
+        val key = "AssessmentSubmitted:${event.assessmentId}:${event.occurredAt}"
         if (alreadyHandled(key)) return@runAs
         val recipients = consultants.consultantEmails().values
         tx.executeWithoutResult {
