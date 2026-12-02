@@ -55,7 +55,7 @@ class EventEmails(
         tx.executeWithoutResult {
             if (!claim(key)) return@executeWithoutResult
             val organization = organizationName()
-            if (consultant == null) log.info("Consultant {} has no e-mail: assignment not sent", event.consultantId)
+            if (consultant == null) log.warn("Consultant {} has no e-mail: assignment not sent", event.consultantId)
             consultant?.let { emails.send(it, CONSULTANT_ASSIGNED, params(organization, clientLink(event.tenantId))) }
             officers.forEach { emails.send(it, CONSULTANT_ASSIGNED_OFFICER, params(organization, "$base/")) }
         }
@@ -70,7 +70,7 @@ class EventEmails(
         val recipients = consultants.consultantEmails().values
         tx.executeWithoutResult {
             if (!claim(key)) return@executeWithoutResult
-            if (recipients.isEmpty()) log.info("Assessment {} submitted, but its organization has no consultant e-mail", event.assessmentId)
+            if (recipients.isEmpty()) log.warn("Assessment {} submitted, but its organization has no consultant e-mail", event.assessmentId)
             val organization = organizationName()
             recipients.forEach { emails.send(it, ASSESSMENT_SUBMITTED, params(organization, clientLink(event.tenantId))) }
         }
