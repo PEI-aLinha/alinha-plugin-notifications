@@ -24,6 +24,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-mail")
 
     testImplementation(libs.spring.boot.starter.test)
+    // Endpoint tests: real core RBAC, tenant and audit beans behind MockMvc (NotificationsControllerIntegrationTest)
+    testImplementation(libs.spring.boot.starter.webmvc.test)
+    testImplementation(libs.spring.boot.starter.security.oauth2.resource.server)
     testImplementation("org.awaitility:awaitility") // version from the Spring Boot BOM
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
