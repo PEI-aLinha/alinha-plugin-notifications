@@ -3,6 +3,7 @@ package pt.alinha.notifications.internal.events
 import pt.alinha.core.identity.DisplayName
 import pt.alinha.core.identity.DisplayNameKind
 import pt.alinha.core.identity.UserDirectory
+import pt.alinha.core.tenant.ConsultantContact
 import pt.alinha.core.tenant.ConsultantContacts
 import pt.alinha.core.tenant.IssuedInvitation
 import pt.alinha.core.tenant.PendingInvitation
@@ -26,14 +27,30 @@ import java.util.concurrent.ConcurrentHashMap
 class FakeConsultantContacts(private val tenants: TenantContext) : ConsultantContacts {
     val byTenant: MutableMap<UUID, Map<String, String>> = ConcurrentHashMap()
 
+    /** Emergency phones by tenant and consultant `sub` (FR34); a consultant missing here has none. */
+    val phones: MutableMap<UUID, Map<String, String>> = ConcurrentHashMap()
+
     override fun consultantEmails(): Map<String, String> = byTenant[tenants.current().value].orEmpty()
+
+    override fun consultants(): List<ConsultantContact> {
+        val tenant = tenants.current().value
+        val phones = phones[tenant].orEmpty()
+        return (consultantEmails().keys + phones.keys).map { ConsultantContact(it, consultantEmails()[it], phones[it]) }
+    }
 }
 
 /** Only [members] is used by the notices; the rest belongs to the organization plugin's endpoints. */
 class FakeTenantMembership(private val tenants: TenantContext) : TenantMembership {
     val byTenant: MutableMap<UUID, List<TenantMember>> = ConcurrentHashMap()
 
-    override fun members(): List<TenantMember> = byTenant[tenants.current().value].orEmpty()
+    /** Tenants whose lookup fails, as when the identity provider is down. */
+    val failFor: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+
+    override fun members(): List<TenantMember> {
+        val tenant = tenants.current().value
+        check(tenant !in failFor) { "identity provider down" }
+        return byTenant[tenant].orEmpty()
+    }
 
     override fun invite(email: String): IssuedInvitation = throw UnsupportedOperationException()
     override fun pendingInvitations(): List<PendingInvitation> = throw UnsupportedOperationException()

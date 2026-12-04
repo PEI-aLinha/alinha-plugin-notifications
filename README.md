@@ -33,6 +33,21 @@ Run the tests (from the main repo root):
 pnpm --filter @alinha/plugin-notifications typecheck
 ```
 
+## Deadline reminders (notifications#5)
+
+The assignee of an open task gets an e-mail and a notice in the bell when its deadline approaches, once per deadline
+(a new deadline or a new assignee gets a reminder of its own). Every reminder gives the consultant's emergency phone
+(FR34), the Keycloak account attribute `emergency_phone` (see the main repo's `deploy/DEPLOYMENT.md`).
+
+| Property | Default | |
+|---|---|---|
+| `alinha.notifications.reminders.lead-days` | `3` | days before the deadline from which it is reminded, its day included (0 to 31) |
+| `alinha.notifications.reminders.zone` | `Europe/Lisbon` | where "today" is |
+| `alinha.notifications.reminders.cron` | `0 0 8-20 * * *` | when it runs (Lisbon time); `-` turns the reminders off |
+
+Task deadlines come from organization's `TaskAssigned` and `TaskCompleted` (table `task_deadline`); each task is
+checked again through `TaskApi` before its reminder goes. Roadmap actions have no due dates yet.
+
 ## Rules
 
 - Code, comments and commits in English; user-visible UI text in Portuguese.
