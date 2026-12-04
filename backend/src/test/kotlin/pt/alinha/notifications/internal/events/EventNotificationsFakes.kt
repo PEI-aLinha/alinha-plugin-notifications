@@ -1,5 +1,8 @@
 package pt.alinha.notifications.internal.events
 
+import pt.alinha.core.identity.DisplayName
+import pt.alinha.core.identity.DisplayNameKind
+import pt.alinha.core.identity.UserDirectory
 import pt.alinha.core.tenant.ConsultantContacts
 import pt.alinha.core.tenant.IssuedInvitation
 import pt.alinha.core.tenant.PendingInvitation
@@ -11,6 +14,9 @@ import pt.alinha.organization.api.ContactsView
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.OrganizationProfileView
 import pt.alinha.organization.api.PermanentContactView
+import pt.alinha.organization.api.TaskApi
+import pt.alinha.organization.api.TaskAssignment
+import pt.alinha.organization.api.TaskView
 import pt.alinha.pluginapi.TenantId
 import java.time.Instant
 import java.util.UUID
@@ -23,7 +29,7 @@ class FakeConsultantContacts(private val tenants: TenantContext) : ConsultantCon
     override fun consultantEmails(): Map<String, String> = byTenant[tenants.current().value].orEmpty()
 }
 
-/** Only [members] is used by the e-mails; the rest belongs to the organization plugin's endpoints. */
+/** Only [members] is used by the notices; the rest belongs to the organization plugin's endpoints. */
 class FakeTenantMembership(private val tenants: TenantContext) : TenantMembership {
     val byTenant: MutableMap<UUID, List<TenantMember>> = ConcurrentHashMap()
 
@@ -51,5 +57,26 @@ class FakeOrganizationApi(private val tenants: TenantContext) : OrganizationApi 
             address = AddressView("Rua A, 1", "3800-000", "Aveiro"), contacts = ContactsView("234000000", "geral@empresa.test"),
             permanentContact = PermanentContactView("Ana", "910000000"), domain = null, registeredAt = now, updatedAt = now,
         )
+    }
+}
+
+/** The tasks of each tenant, as organization's TaskApi lists them; only [tasks] is used by the notices. */
+class FakeTaskApi(private val tenants: TenantContext) : TaskApi {
+    val byTenant: MutableMap<UUID, List<TaskView>> = ConcurrentHashMap()
+
+    override fun tasks(type: String): List<TaskView> = byTenant[tenants.current().value].orEmpty().filter { it.type == type }
+
+    override fun assign(assignment: TaskAssignment): TaskView = throw UnsupportedOperationException()
+    override fun unassign(type: String, reference: String) = throw UnsupportedOperationException()
+    override fun complete(type: String, reference: String) = throw UnsupportedOperationException()
+}
+
+/** Names people by `sub`; anyone not in [names] is removed, as the core answers for an unrelated subject. */
+class FakeUserDirectory : UserDirectory {
+    val names: MutableMap<String, String> = ConcurrentHashMap()
+
+    override fun names(subjects: Collection<String>): Map<String, DisplayName> = subjects.associateWith { subject ->
+        names[subject]?.let { DisplayName(it, DisplayNameKind.PERSON) }
+            ?: DisplayName("Utilizador removido", DisplayNameKind.REMOVED)
     }
 }
