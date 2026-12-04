@@ -1,7 +1,6 @@
 package pt.alinha.notifications.internal.events
 
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionalEventListener
@@ -13,25 +12,15 @@ import pt.alinha.core.identity.UserDirectory
 import pt.alinha.core.tenant.ConsultantContacts
 import pt.alinha.core.tenant.TenantContext
 import pt.alinha.core.tenant.TenantMembership
-import pt.alinha.notifications.api.EmailService
 import pt.alinha.notifications.internal.AsyncConfig
-import pt.alinha.notifications.internal.EmailTemplates
-import pt.alinha.notifications.internal.inapp.InAppNotifications
-import pt.alinha.notifications.internal.inapp.NewNotification
 import pt.alinha.notifications.internal.inapp.NotificationKind
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.events.ConsultantAssigned
 import pt.alinha.organization.events.TaskAssigned
 import pt.alinha.pluginapi.DomainEvent
-import pt.alinha.pluginapi.TenantId
-import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.UUID
-
-/** Someone to tell: their token `sub` (for the bell) and their address, when they have one (for the e-mail). */
-private data class Person(val subject: String, val email: String?)
 
 /**
  * The notices other plugins' events send (alinha#217; notifications#3, #4), by e-mail and in the app's bell, in
@@ -43,26 +32,21 @@ private data class Person(val subject: String, val email: String?)
  * Addresses are never stored here: [EmailService] keeps the delivery log, the bell keeps the `sub`.
  *
  * Idempotent: each event is recorded in `event_email` in the transaction that queues its e-mails and adds its
- * notices, so a redelivery sends and shows nothing again, even when two deliveries run at once. A failure (identity
- * provider down) propagates: the publication stays incomplete and nothing is queued.
+ * notices ([Notices]), so a redelivery sends and shows nothing again, even when two deliveries run at once. A failure
+ * (identity provider down) propagates: the publication stays incomplete and nothing is queued.
  */
 @Component
 class EventNotifications(
     private val tenants: TenantContext,
     private val tx: TransactionTemplate,
-    private val emails: EmailService,
-    private val templates: EmailTemplates,
-    private val inApp: InAppNotifications,
-    private val handled: EventEmailRepository,
+    private val notices: Notices,
     private val consultants: ConsultantContacts,
     private val members: TenantMembership,
     private val directory: UserDirectory,
     private val organizations: OrganizationApi,
     private val tasks: TaskApi,
-    @Value("\${ALINHA_PUBLIC_URL:http://localhost:5173}") publicUrl: String,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val base = publicUrl.trimEnd('/')
 
     /** The new client's consultant learns about it; its Designated Officer learns it has someone from consultancy. */
     @Async(AsyncConfig.EXECUTOR)
@@ -76,12 +60,12 @@ class EventNotifications(
         if (consultant.email == null) log.warn("Consultant {} has no e-mail: assignment not sent", event.consultantId)
         tell(
             consultant, NotificationKind.ORGANIZATION, CONSULTANT_ASSIGNED, params(organization),
-            body = "Já a encontra na sua carteira de clientes.", link = portfolioLink(event.tenantId),
+            body = "Já a encontra na sua carteira de clientes.", link = notices.portfolioLink(event.tenantId),
         )
         officers.forEach {
             tell(
                 it, NotificationKind.ORGANIZATION, CONSULTANT_ASSIGNED_OFFICER, params(organization),
-                body = "Quem a acompanha vai rever as suas respostas e validar o plano de ação.", link = clientLink(event.tenantId),
+                body = "Quem a acompanha vai rever as suas respostas e validar o plano de ação.", link = notices.clientLink(event.tenantId),
             )
         }
     }
@@ -99,7 +83,7 @@ class EventNotifications(
         recipients.forEach {
             tell(
                 it, NotificationKind.ASSESSMENT, ASSESSMENT_SUBMITTED, params(organization),
-                body = "Reveja os resultados, registe os riscos e valide o plano de ação.", link = portfolioLink(event.tenantId),
+                body = "Reveja os resultados, registe os riscos e valide o plano de ação.", link = notices.portfolioLink(event.tenantId),
             )
         }
     }
@@ -117,7 +101,7 @@ class EventNotifications(
             tell(
                 it, NotificationKind.ROADMAP, ROADMAP_VALIDATED, params(organization) + ("validator" to validator),
                 body = "$validator validou o plano de ação. Já pode ver os riscos da empresa.",
-                link = clientLink(event.tenantId, "risks"),
+                link = notices.clientLink(event.tenantId, "risks"),
             )
         }
     }
@@ -141,7 +125,7 @@ class EventNotifications(
             assignee, NotificationKind.TASK, TASK_ASSIGNED,
             mapOf("task" to title, "deadline" to deadline, "kind" to (task?.typeLabel ?: "Tarefa")),
             body = listOfNotNull(task?.typeLabel, deadline).joinToString(". ", postfix = "."),
-            link = clientLink(event.tenantId, task?.link ?: "tasks"),
+            link = notices.clientLink(event.tenantId, task?.link ?: "tasks"),
         )
     }
 
@@ -151,29 +135,16 @@ class EventNotifications(
      */
     private fun <T> handle(event: DomainEvent, key: String, lookup: () -> T, deliver: Delivery.(T) -> Unit) =
         tenants.runAs(event) {
-            if (alreadyHandled(key)) return@runAs
+            if (notices.alreadyHandled(key)) return@runAs
             val people = lookup()
-            tx.executeWithoutResult { if (claim(key)) Delivery(key).deliver(people) }
+            tx.executeWithoutResult { if (notices.claim(key)) Delivery(key).deliver(people) }
         }
 
     /** What one event sends, inside the transaction that records it under [key]. */
     private inner class Delivery(private val key: String) {
-        /**
-         * Queues [template] to [person]'s address, if any, and adds a notice to their bell with the e-mail's subject
-         * as its title, so both say the same. The notice is keyed on the event, so it never shows twice.
-         */
         fun tell(
             person: Person, kind: NotificationKind, template: String, params: Map<String, String>, body: String, link: String,
-        ) {
-            val linked = params + ("link" to base + link)
-            person.email?.let { emails.send(it, template, linked) }
-            inApp.notify(
-                NewNotification(
-                    recipient = person.subject, kind = kind, title = templates.render(template, linked).subject,
-                    body = body, link = link, emailed = person.email != null, eventKey = key,
-                ),
-            )
-        }
+        ) = notices.tell(key, person, kind, template, params, body, link)
     }
 
     private fun officers(): List<Person> =
@@ -184,35 +155,17 @@ class EventNotifications(
         directory.names(listOf(subject))[subject]?.takeIf { it.kind == DisplayNameKind.PERSON }?.name?.let(::fit)
             ?: CONSULTANCY_TEAM
 
-    /** Only spares the calls to the identity provider on a redelivery; [claim] is what decides. */
-    private fun alreadyHandled(key: String): Boolean = tx.execute { handled.existsByEventKey(key) } == true
-
-    /** Takes the event, in the transaction that queues its e-mails: false when another delivery already has. */
-    private fun claim(key: String): Boolean =
-        handled.claim(UUID.randomUUID(), tenants.current().value, key, Instant.now()) == 1
-
     /** Fit for a subject line, which takes no line break and has a length limit: a bad name must not lose the e-mail. */
     private fun organizationName(): String = organizations.currentProfile()?.name?.let(::fit) ?: UNNAMED_ORGANIZATION
 
-    private fun fit(text: String) = text.replace(BLANKS, " ").trim().take(MAX_NAME)
+    private fun fit(text: String) = Notices.fit(text)
 
     private fun deadline(due: LocalDate?) = due?.let { "Prazo: ${it.format(DAY)}" } ?: "Sem prazo definido"
-
-    /** The client in the consultant area (`/portfolio/:org`, whose slug is the tenant id, ADR 0006). */
-    private fun portfolioLink(tenant: TenantId) = "/portfolio/${tenant.value}"
-
-    /** A page of the client area, from the app's root; [path] is relative to it (as `TaskView.link`). */
-    private fun clientLink(tenant: TenantId, path: String = "") =
-        "/org/${tenant.value}" + path.trim('/').let { if (it.isEmpty()) "" else "/$it" }
 
     private fun params(organization: String) = mapOf("organization" to organization)
 
     private companion object {
-        /** Any run of spaces, line breaks and other control characters. */
-        val BLANKS = Regex("[\\s\\p{Cc}\\p{Zl}\\p{Zp}]+")
         val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
-        /** Leaves room for the rest of the longest subject within EmailTemplates' limit. */
-        const val MAX_NAME = 150
         const val RESPONSIBLE = "responsible"
         const val CONSULTANT_ASSIGNED = "consultant-assigned"
         const val CONSULTANT_ASSIGNED_OFFICER = "consultant-assigned-officer"
