@@ -6,7 +6,11 @@ version: 0.1.0
 # Where this repo lives as a submodule inside the main repo (PEI-aLinha/alinha)
 path: plugins/feature/notifications
 publishes: []     # events it publishes (e.g. AssessmentSubmitted)
-consumes:         # events it consumes: e-mails (alinha#217)
+consumes:         # events it consumes: e-mails and in-app notices (alinha#217, notifications#4)
   - ConsultantAssigned
   - AssessmentSubmitted
-permissions: []   # RBAC resources (e.g. assessment:read, assessment:edit)
+  - TaskAssigned
+  - RoadmapValidated
+permissions:      # RBAC resources; role mapping lives in NotificationsPlugin.kt
+  - notification:read       # responsible, analyst, consultant: their own notices (notifications#4)
+  - notification:edit       # responsible, analyst, consultant: mark their own notices as read
