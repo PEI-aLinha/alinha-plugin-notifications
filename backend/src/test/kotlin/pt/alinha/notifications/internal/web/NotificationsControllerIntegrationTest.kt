@@ -181,6 +181,60 @@ class NotificationsControllerIntegrationTest {
     }
 
     @Test
+    fun `a consultant marking all as read in one client leaves another client's unread`() {
+        // Arrange
+        val marta = "marta-" + UUID.randomUUID()
+        val second = TenantId(UUID.randomUUID())
+        val both = listOf(tenant, second)
+        notify(marta, "Primeira submeteu a avaliação")
+        val other = notify(marta, "Segunda submeteu a avaliação", second)
+
+        // Act
+        mvc.post("$NOTIFICATIONS/read-all") {
+            header("Authorization", bearer("consultant", marta, both))
+            header("X-Alinha-Tenant", tenant.value.toString())
+        }.andExpect { status { isNoContent() } }
+        mvc.post("$NOTIFICATIONS/$other/read") {
+            header("Authorization", bearer("consultant", marta, both))
+            header("X-Alinha-Tenant", tenant.value.toString())
+        }.andExpect { status { isNotFound() } }
+
+        // Assert
+        val count = mvc.get("$NOTIFICATIONS/portfolio/unread-count") { header("Authorization", bearer("consultant", marta, both)) }
+            .andExpect { status { isOk() } }.andReturn().response.contentAsString
+        assertThat(JsonMapper().readTree(count).get("unread").asInt()).isEqualTo(1)
+        assertThat(asTenant(second) { repository.countByRecipientAndReadAtIsNull(marta) }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a page far past the last one is an empty page, not an error`() {
+        notify(rui, "Pedido a si: única")
+
+        mvc.get("$NOTIFICATIONS?page=${Int.MAX_VALUE}&pageSize=100") { header("Authorization", bearer("analyst", rui)) }
+            .andExpect {
+                status { isOk() }
+                jsonPath("$.items.length()") { value(0) }
+                jsonPath("$.total") { value(1) }
+            }
+    }
+
+    @Test
+    fun `a link that leaves the app is not stored`() {
+        listOf("https://evil.example", "//evil.example", "javascript:alert(1)", "/org/x/" + "a".repeat(600)).forEachIndexed { i, link ->
+            asTenant {
+                inApp.notify(NewNotification(rui, NotificationKind.TASK, "Externa $i", "Corpo.", link, false, "ext-$i"))
+            }
+        }
+
+        val body = mvc.get(NOTIFICATIONS) { header("Authorization", bearer("analyst", rui)) }
+            .andExpect { status { isOk() } }.andReturn().response.contentAsString
+
+        val items = JsonMapper().readTree(body).get("items")
+        assertThat(items.size()).isEqualTo(4)
+        assertThat((0 until items.size()).map { items.get(it).get("link").isNull }).containsOnly(true)
+    }
+
+    @Test
     fun `a consultant reads their notices across the organizations of their token only`() {
         val marta = "marta-" + UUID.randomUUID()
         val second = TenantId(UUID.randomUUID())

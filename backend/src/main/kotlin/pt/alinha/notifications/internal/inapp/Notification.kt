@@ -32,7 +32,8 @@ class Notification(
 
 /**
  * Every query names the recipient, so a person only ever reads or changes their own notices; the tenant filter
- * (TenantOwnedEntity) keeps them inside the current organization.
+ * (TenantOwnedEntity) keeps them inside the current organization. The bulk updates also name the tenant themselves,
+ * so they never rely on Hibernate adding its tenant restriction to a JPQL `update`.
  */
 interface NotificationRepository : Repository<Notification, UUID> {
     fun save(notification: Notification): Notification
@@ -43,14 +44,29 @@ interface NotificationRepository : Repository<Notification, UUID> {
 
     fun existsByRecipientAndEventKey(recipient: String, eventKey: String): Boolean
 
-    /** 1 when [id] is the recipient's and was unread, 0 otherwise (already read, someone else's or unknown). */
+    /**
+     * 1 when [id] is the recipient's in [tenant] and was unread, 0 otherwise (already read, someone else's, another
+     * organization's or unknown).
+     */
     @Modifying
-    @Query("update Notification n set n.readAt = :now where n.id = :id and n.recipient = :recipient and n.readAt is null")
-    fun markRead(@Param("id") id: UUID, @Param("recipient") recipient: String, @Param("now") now: Instant): Int
+    @Query(
+        "update Notification n set n.readAt = :now " +
+            "where n.id = :id and n.recipient = :recipient and n.tenantId = :tenant and n.readAt is null",
+    )
+    fun markRead(
+        @Param("id") id: UUID,
+        @Param("recipient") recipient: String,
+        @Param("tenant") tenant: UUID,
+        @Param("now") now: Instant,
+    ): Int
 
     fun existsByIdAndRecipient(id: UUID, recipient: String): Boolean
 
+    /** Only the recipient's unread notices in [tenant]: a consultant's other clients keep theirs. */
     @Modifying
-    @Query("update Notification n set n.readAt = :now where n.recipient = :recipient and n.readAt is null")
-    fun markAllRead(@Param("recipient") recipient: String, @Param("now") now: Instant): Int
+    @Query(
+        "update Notification n set n.readAt = :now " +
+            "where n.recipient = :recipient and n.tenantId = :tenant and n.readAt is null",
+    )
+    fun markAllRead(@Param("recipient") recipient: String, @Param("tenant") tenant: UUID, @Param("now") now: Instant): Int
 }
