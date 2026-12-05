@@ -65,7 +65,8 @@ class NotificationsController(
         @RequestParam(defaultValue = "20") pageSize: Int,
     ): NotificationPage {
         val size = pageSize.coerceIn(1, MAX_PAGE_SIZE)
-        val found = notifications.page(principal.name, page.coerceAtLeast(0), size)
+        // Clamped like pageSize: a page past the last one is just empty, and the offset stays far from overflowing.
+        val found = notifications.page(principal.name, page.coerceIn(0, MAX_PAGE), size)
         return NotificationPage(found.content.map { it.toResponse() }, found.number, size, found.totalElements)
     }
 
@@ -109,5 +110,8 @@ class NotificationsController(
 
     private companion object {
         const val MAX_PAGE_SIZE = 100
+
+        /** Highest page read: with [MAX_PAGE_SIZE], an offset of one million notices, well within an `int`. */
+        const val MAX_PAGE = 10_000
     }
 }

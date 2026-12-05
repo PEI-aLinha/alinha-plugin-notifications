@@ -207,6 +207,18 @@ class NotificationsControllerIntegrationTest {
     }
 
     @Test
+    fun `a page far past the last one is an empty page, not an error`() {
+        notify(rui, "Pedido a si: única")
+
+        mvc.get("$NOTIFICATIONS?page=${Int.MAX_VALUE}&pageSize=100") { header("Authorization", bearer("analyst", rui)) }
+            .andExpect {
+                status { isOk() }
+                jsonPath("$.items.length()") { value(0) }
+                jsonPath("$.total") { value(1) }
+            }
+    }
+
+    @Test
     fun `a consultant reads their notices across the organizations of their token only`() {
         val marta = "marta-" + UUID.randomUUID()
         val second = TenantId(UUID.randomUUID())
