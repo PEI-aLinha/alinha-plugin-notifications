@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router'
 import type { NotificationDto, NotificationPageDto } from '@alinha/api-client'
 import { errorMessage, useApiQuery, useHost } from '@alinha/plugin-sdk'
 import { Button, EmptyState, ErrorState, PageHeader, SkeletonRows, useToast } from '@alinha/ui'
+import { appPath } from '../notices/appPath'
 import { NoticeList } from '../notices/NoticeList'
-import { NOTICES_KEY, useMarkAllRead, useMarkRead } from '../notices/queries'
+import { NOTICES_KEY, useMarkAllRead, useMarkRead, useNoticePages, useUnreadCount } from '../notices/queries'
 
-/** Newest notices one page shows; older ones are rarely worth reading in the bell. */
-const PAGE_SIZE = 50
+/** Most notices the portfolio list returns (the API's window, newest first across clients). */
+const PORTFOLIO_WINDOW = 100
 
 const SUBTITLE = 'Avisos sobre o seu trabalho na plataforma.'
 
@@ -31,15 +32,18 @@ function Empty() {
 function OrganizationNotices() {
   const navigate = useNavigate()
   const toast = useToast()
-  const notices = useApiQuery<NotificationPageDto>([...NOTICES_KEY, 'list'], `/notifications?pageSize=${PAGE_SIZE}`)
+  const notices = useNoticePages()
   const markRead = useMarkRead()
   const markAllRead = useMarkAllRead()
-  const items = notices.data?.items ?? []
-  const hasUnread = items.some((n) => !n.read)
+  const items = notices.data?.pages.flatMap((p: NotificationPageDto) => p.items) ?? []
+  // Unread ones may sit on a page not loaded yet (the bell's count covers them): the button clears them all.
+  const unread = useUnreadCount()
+  const hasUnread = items.some((n) => !n.read) || (unread.count ?? 0) > 0
 
   const open = (notice: NotificationDto) => {
     if (!notice.read) markRead.mutate(notice.id, { onError: (e) => toast.show(errorMessage(e), 'error') })
-    if (notice.link) navigate(notice.link)
+    const to = appPath(notice.link)
+    if (to) navigate(to)
   }
 
   return (
@@ -65,7 +69,24 @@ function OrganizationNotices() {
       ) : items.length === 0 ? (
         <Empty />
       ) : (
-        <NoticeList notices={items} onOpen={open} />
+        <>
+          <NoticeList notices={items} onOpen={open} />
+          {notices.hasNextPage && (
+            <Button
+              variant="secondary"
+              className="self-center"
+              onClick={() => notices.fetchNextPage()}
+              loading={notices.isFetchingNextPage}
+            >
+              Carregar mais
+            </Button>
+          )}
+          {notices.isFetchNextPageError && (
+            <p role="alert" className="text-center text-[0.875rem] text-ink-soft">
+              Não foi possível carregar mais notificações. Tente de novo.
+            </p>
+          )}
+        </>
       )}
     </>
   )
@@ -84,8 +105,9 @@ function PortfolioNotices() {
 
   const open = (notice: NotificationDto) => {
     const client = clientOf(notice)
+    const to = appPath(notice.link)
     if (client) navigate(`/portfolio/${encodeURIComponent(client.slug)}/notifications/${encodeURIComponent(notice.id)}`)
-    else if (notice.link) navigate(notice.link)
+    else if (to) navigate(to)
   }
 
   return (
@@ -98,7 +120,15 @@ function PortfolioNotices() {
       ) : items.length === 0 ? (
         <Empty />
       ) : (
-        <NoticeList notices={items} onOpen={open} eyebrow={(n) => clientOf(n)?.name} />
+        <>
+          <NoticeList notices={items} onOpen={open} eyebrow={(n) => clientOf(n)?.name} />
+          {items.length >= PORTFOLIO_WINDOW && (
+            <p className="text-center text-[0.875rem] text-ink-soft">
+              Mostram-se as {PORTFOLIO_WINDOW} notificações mais recentes. As mais antigas estão nas notificações de
+              cada cliente.
+            </p>
+          )}
+        </>
       )}
     </>
   )
