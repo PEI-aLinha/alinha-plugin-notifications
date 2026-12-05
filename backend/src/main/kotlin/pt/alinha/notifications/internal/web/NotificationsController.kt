@@ -9,8 +9,8 @@ import pt.alinha.core.access.RequiresPermission
 @RequestMapping("/api/notifications")
 class NotificationsController {
 
-    /** Walking skeleton: proves the plugin is wired end to end. Every role may call it (`plugins:read`). */
-    @RequiresPermission("plugins")
+    /** Walking skeleton: proves the plugin is wired end to end. Every role may call it (`session:read`). */
+    @RequiresPermission("session")
     @GetMapping("/ping")
     fun ping() = mapOf("plugin" to "notifications", "status" to "ok")
 }
