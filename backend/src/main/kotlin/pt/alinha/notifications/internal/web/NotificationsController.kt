@@ -51,11 +51,6 @@ class NotificationsController(
     private val portfolio: AssignedTenantReads,
 ) {
 
-    /** Walking skeleton: proves the plugin is wired end to end. Every role may call it (`plugins:read`). */
-    @RequiresPermission("plugins")
-    @GetMapping("/ping")
-    fun ping() = mapOf("plugin" to "notifications", "status" to "ok")
-
     /** The caller's notices in the current organization, newest first. */
     @RequiresPermission("notification", "read")
     @GetMapping
@@ -92,6 +87,8 @@ class NotificationsController(
     /**
      * A consultant's newest notices across their clients (ADR 0006): each organization in the token is read as
      * itself. Empty for anyone without assigned organizations. A notice is marked read through its organization.
+     * Only the newest [MAX_PAGE_SIZE] across clients, while the unread count covers them all: older ones are read in
+     * their client's list. Tenant-agnostic, so an `X-Alinha-Tenant` the shell sends on a client page is ignored.
      */
     @TenantAgnostic
     @RequiresPermission("notification", "read")
