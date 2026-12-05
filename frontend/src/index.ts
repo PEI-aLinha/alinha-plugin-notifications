@@ -15,10 +15,11 @@ export default definePlugin({
   name: 'Notifications',
   routes: {
     client: [
-      { path: 'notifications', handle: { title: 'Notificações' }, Component: NotificationsPage },
+      { path: 'notifications', handle: { title: 'Notificações', resource: 'organization', action: 'edit' }, Component: NotificationsPage },
     ],
   },
   nav: [
-    { label: 'Notificações', path: 'notifications', area: 'client', icon: Bell, order: 90 },
+    // Same permission as «Início»: the analyst only sees the tasks, assets and integrations (alinha#209).
+    { label: 'Notificações', path: 'notifications', area: 'client', icon: Bell, resource: 'organization', action: 'edit', order: 90 },
   ],
 })
