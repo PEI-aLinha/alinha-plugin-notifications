@@ -68,8 +68,17 @@ interface TaskDeadlineRepository : Repository<TaskDeadline, UUID> {
         @Param("at") at: Instant,
     ): Int
 
-    /** Forgets the tasks whose deadline has passed: no reminder is ever sent for them. */
+    /**
+     * Forgets the tasks no reminder is ever sent for: those whose deadline has passed, and those done or without a
+     * deadline whose last event is older than [settledBefore]. These are kept until then, so an older event delivered
+     * late still finds a newer one here and changes nothing.
+     */
     @Modifying
-    @Query("delete from TaskDeadline d where d.dueDate < :today")
-    fun deletePast(@Param("today") today: LocalDate): Int
+    @Query(
+        """
+        delete from TaskDeadline d
+        where d.dueDate < :today or ((d.open = false or d.dueDate is null) and d.changedAt < :settledBefore)
+        """,
+    )
+    fun deletePast(@Param("today") today: LocalDate, @Param("settledBefore") settledBefore: Instant): Int
 }

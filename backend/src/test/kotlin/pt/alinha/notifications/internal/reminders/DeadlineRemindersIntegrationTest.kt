@@ -366,6 +366,35 @@ class DeadlineRemindersIntegrationTest {
         val left = jdbc.queryForObject("select count(*) from notifications.task_deadline where task_id = ?", Long::class.java, past)
         assertThat(left).isZero()
     }
+
+    @Test
+    fun `done tasks and tasks without a deadline are forgotten once settled, not before`() {
+        // Arrange: last event 8 days before the run (settled) or 1 day before (a late redelivery may still come)
+        val old = FIXED.instant().minus(Duration.ofDays(8))
+        val recent = FIXED.instant().minus(Duration.ofDays(1))
+        val doneOld = UUID.randomUUID()
+        val noDeadlineOld = UUID.randomUUID()
+        val doneRecent = UUID.randomUUID()
+        val noDeadlineRecent = UUID.randomUUID()
+        tenants.runAs(tenant) {
+            tx.executeWithoutResult {
+                deadlineRepository.insert(doneOld, tenant.value, "risk-assets-asset", "rui", null, open = false, at = old)
+                deadlineRepository.insert(noDeadlineOld, tenant.value, "risk-assets-asset", "rui", null, open = true, at = old)
+                deadlineRepository.insert(doneRecent, tenant.value, "risk-assets-asset", "rui", null, open = false, at = recent)
+                deadlineRepository.insert(noDeadlineRecent, tenant.value, "risk-assets-asset", "rui", null, open = true, at = recent)
+            }
+        }
+
+        // Act
+        remind()
+
+        // Assert
+        val left = jdbc.queryForList(
+            "select task_id from notifications.task_deadline where task_id in (?, ?, ?, ?)", UUID::class.java,
+            doneOld, noDeadlineOld, doneRecent, noDeadlineRecent,
+        )
+        assertThat(left).containsExactlyInAnyOrder(doneRecent, noDeadlineRecent)
+    }
 }
 
 @SpringBootConfiguration

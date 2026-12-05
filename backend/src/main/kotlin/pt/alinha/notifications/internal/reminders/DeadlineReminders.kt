@@ -19,6 +19,7 @@ import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.api.TaskStatus
 import pt.alinha.organization.api.TaskView
 import java.time.Clock
+import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -64,7 +65,7 @@ class DeadlineReminders(
     fun remindDue(): Int {
         val today = LocalDate.now(clock.withZone(properties.zone))
         val pending = tx.execute {
-            deadlines.deletePast(today)
+            deadlines.deletePast(today, clock.instant().minus(KEEP_SETTLED))
             deadlines.findByOpenTrueAndDueDateBetweenOrderByDueDateAscTaskIdAsc(today, today.plusDays(properties.leadDays))
         }.orEmpty().filterNot { notices.alreadyHandled(key(it)) }
         if (pending.isEmpty()) return 0
@@ -141,5 +142,8 @@ class DeadlineReminders(
         const val TEMPLATE = "deadline-reminder"
         val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
         const val NO_EMERGENCY_PHONE = "Em caso de emergência, contacte a equipa de consultoria que acompanha a sua organização."
+
+        /** How long a done task, or one without a deadline, is kept: far longer than any late redelivery of its events. */
+        val KEEP_SETTLED: Duration = Duration.ofDays(7)
     }
 }
