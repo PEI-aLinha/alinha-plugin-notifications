@@ -54,8 +54,14 @@ class DeadlineReminders(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    /** Every hour of the working day by default: a run that fails (identity provider down) is retried an hour later. */
-    @Scheduled(cron = "\${alinha.notifications.reminders.cron:0 0 8-20 * * *}", zone = "Europe/Lisbon")
+    /**
+     * Every hour of the working day by default: a run that fails (identity provider down) is retried an hour later.
+     * The schedule's zone is the same setting as [ReminderProperties.zone], so "the working day" and "today" agree.
+     */
+    @Scheduled(
+        cron = "\${alinha.notifications.reminders.cron:0 0 8-20 * * *}",
+        zone = "\${alinha.notifications.reminders.zone:Europe/Lisbon}",
+    )
     fun run() {
         val failed = jobs.forEachTenant { remindDue() }
         if (failed.isNotEmpty()) log.warn("Deadline reminders failed for {} organizations; retried on the next run", failed.size)

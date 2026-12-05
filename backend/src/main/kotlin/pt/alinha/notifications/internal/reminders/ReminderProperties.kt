@@ -15,7 +15,7 @@ data class ReminderProperties(
      * 18th is reminded from the 15th. 0 reminds on the day only.
      */
     val leadDays: Long = DEFAULT_LEAD_DAYS,
-    /** Where "today" is, for the deadlines' dates. */
+    /** Where "today" is, for the deadlines' dates; the scheduler's cron runs in the same zone. */
     val zone: ZoneId = ZoneId.of("Europe/Lisbon"),
 ) {
     init {
