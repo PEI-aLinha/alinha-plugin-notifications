@@ -219,6 +219,22 @@ class NotificationsControllerIntegrationTest {
     }
 
     @Test
+    fun `a link that leaves the app is not stored`() {
+        listOf("https://evil.example", "//evil.example", "javascript:alert(1)", "/org/x/" + "a".repeat(600)).forEachIndexed { i, link ->
+            asTenant {
+                inApp.notify(NewNotification(rui, NotificationKind.TASK, "Externa $i", "Corpo.", link, false, "ext-$i"))
+            }
+        }
+
+        val body = mvc.get(NOTIFICATIONS) { header("Authorization", bearer("analyst", rui)) }
+            .andExpect { status { isOk() } }.andReturn().response.contentAsString
+
+        val items = JsonMapper().readTree(body).get("items")
+        assertThat(items.size()).isEqualTo(4)
+        assertThat((0 until items.size()).map { items.get(it).get("link").isNull }).containsOnly(true)
+    }
+
+    @Test
     fun `a consultant reads their notices across the organizations of their token only`() {
         val marta = "marta-" + UUID.randomUUID()
         val second = TenantId(UUID.randomUUID())

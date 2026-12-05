@@ -47,7 +47,7 @@ class InAppNotifications(
                 kind = new.kind.value,
                 title = new.title.take(MAX_TITLE),
                 body = new.body.take(MAX_BODY),
-                link = new.link,
+                link = new.link?.takeIf { isAppPath(it) },
                 emailed = new.emailed,
                 eventKey = new.eventKey,
                 createdAt = Instant.now(),
@@ -84,5 +84,12 @@ class InAppNotifications(
     private companion object {
         const val MAX_TITLE = 200
         const val MAX_BODY = 500
+        const val MAX_LINK = 500
+
+        /** A path of this app from its root (`/org/...`): never `//host`, `/\host`, a scheme or a blank. */
+        val APP_PATH = Regex("^/(?![/\\\\])[^\\s\\\\]*$")
+
+        /** The bell navigates to it, so anything that could leave the app is dropped (the notice keeps no link). */
+        fun isAppPath(link: String) = link.length <= MAX_LINK && APP_PATH.matches(link)
     }
 }
