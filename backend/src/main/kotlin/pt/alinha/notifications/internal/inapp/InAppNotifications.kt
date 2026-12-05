@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import pt.alinha.core.audit.AuditTrail
+import pt.alinha.core.tenant.TenantContext
 import java.time.Instant
 import java.util.UUID
 
@@ -33,6 +34,7 @@ enum class NotificationKind { TASK, ASSESSMENT, ROADMAP, ORGANIZATION;
 class InAppNotifications(
     private val notifications: NotificationRepository,
     private val audit: AuditTrail,
+    private val tenants: TenantContext,
 ) {
     /** Adds [new] unless its recipient already has a notice of that event. Joins the caller's transaction. */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -65,16 +67,16 @@ class InAppNotifications(
     @Transactional
     fun markRead(recipient: String, id: UUID): Boolean {
         if (!notifications.existsByIdAndRecipient(id, recipient)) return false
-        if (notifications.markRead(id, recipient, Instant.now()) == 1) {
+        if (notifications.markRead(id, recipient, tenants.current().value, Instant.now()) == 1) {
             audit.record("notification.read", "notification", id.toString())
         }
         return true
     }
 
-    /** Marks every unread notice of [recipient] as read; returns how many. */
+    /** Marks every unread notice of [recipient] in the current organization as read; returns how many. */
     @Transactional
     fun markAllRead(recipient: String): Int {
-        val count = notifications.markAllRead(recipient, Instant.now())
+        val count = notifications.markAllRead(recipient, tenants.current().value, Instant.now())
         if (count > 0) audit.record("notification.read-all", "notification", "all", mapOf("count" to count))
         return count
     }
