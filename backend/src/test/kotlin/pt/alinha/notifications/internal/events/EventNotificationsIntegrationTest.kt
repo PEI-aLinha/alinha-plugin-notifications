@@ -420,7 +420,7 @@ class EventNotificationsIntegrationTest {
     JwtTenantContext::class, HibernateTenantResolver::class, ScopedCorrelationContext::class,
     AuditActor::class, JpaAuditTrail::class,
     AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, FakeMailSender::class,
-    EventNotifications::class, InAppNotifications::class,
+    Notices::class, EventNotifications::class, InAppNotifications::class,
 )
 class EventNotificationsTestApplication {
     @Bean fun consultantContacts(tenants: TenantContext) = FakeConsultantContacts(tenants)
