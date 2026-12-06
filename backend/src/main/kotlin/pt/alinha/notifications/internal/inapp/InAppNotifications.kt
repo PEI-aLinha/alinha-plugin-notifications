@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import pt.alinha.core.audit.AuditTrail
 import pt.alinha.core.tenant.TenantContext
+import pt.alinha.notifications.internal.takeWhole
 import java.time.Instant
 import java.util.UUID
 
@@ -45,8 +46,8 @@ class InAppNotifications(
                 id = UUID.randomUUID(),
                 recipient = new.recipient,
                 kind = new.kind.value,
-                title = new.title.take(MAX_TITLE),
-                body = new.body.take(MAX_BODY),
+                title = new.title.takeWhole(MAX_TITLE),
+                body = new.body.takeWhole(MAX_BODY),
                 link = new.link?.takeIf { isAppPath(it) },
                 emailed = new.emailed,
                 eventKey = new.eventKey,
