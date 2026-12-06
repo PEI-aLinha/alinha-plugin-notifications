@@ -11,6 +11,7 @@ import pt.alinha.notifications.internal.EmailTemplates
 import pt.alinha.notifications.internal.inapp.InAppNotifications
 import pt.alinha.notifications.internal.inapp.NewNotification
 import pt.alinha.notifications.internal.inapp.NotificationKind
+import pt.alinha.notifications.internal.takeWhole
 import pt.alinha.pluginapi.TenantId
 import java.time.Instant
 import java.util.UUID
@@ -80,6 +81,6 @@ class Notices(
         private const val MAX_NAME = 150
 
         /** Fit for a subject line, which takes no line break and has a length limit: a bad name must not lose the e-mail. */
-        fun fit(text: String) = text.replace(BLANKS, " ").trim().take(MAX_NAME)
+        fun fit(text: String) = text.replace(BLANKS, " ").trim().takeWhole(MAX_NAME)
     }
 }
