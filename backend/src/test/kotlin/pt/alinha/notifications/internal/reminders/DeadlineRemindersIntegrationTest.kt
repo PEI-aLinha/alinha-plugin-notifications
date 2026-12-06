@@ -357,6 +357,23 @@ class DeadlineRemindersIntegrationTest {
     }
 
     @Test
+    fun `an older event within the same microsecond changes nothing`() {
+        // Arrange: stored to the microsecond, the assignment looks older than an event 1 ns before it
+        val id = UUID.randomUUID()
+        val at = Instant.parse("2026-12-01T10:00:00.123456789Z")
+        val assigned = TaskAssigned(tenant, UUID.randomUUID(), id, "risk-assets-asset", "r-1", "rui", TODAY.plusDays(2), at)
+        val older = TaskCompleted(tenant, UUID.randomUUID(), id, "risk-assets-asset", "r-1", "rui", at.minusNanos(1))
+        tx.executeWithoutResult { events.publishEvent(assigned) }
+        await().atMost(Duration.ofSeconds(10)).until { deadline(id)?.dueDate == TODAY.plusDays(2) }
+
+        // Act
+        tx.executeWithoutResult { events.publishEvent(older) }
+
+        // Assert
+        await().during(Duration.ofMillis(500)).atMost(Duration.ofSeconds(3)).until { deadline(id)?.dueDate == TODAY.plusDays(2) }
+    }
+
+    @Test
     fun `past deadlines are forgotten`() {
         val past = UUID.randomUUID()
         given(task(past, TODAY.minusDays(3)))

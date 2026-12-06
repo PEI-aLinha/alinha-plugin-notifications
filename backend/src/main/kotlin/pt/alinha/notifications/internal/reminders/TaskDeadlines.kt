@@ -11,6 +11,7 @@ import pt.alinha.organization.events.TaskCompleted
 import pt.alinha.pluginapi.DomainEvent
 import java.time.Instant
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /**
@@ -41,7 +42,8 @@ class TaskDeadlines(
     private fun apply(event: DomainEvent, taskId: UUID, type: String, assignee: String, dueDate: LocalDate?, open: Boolean) =
         tenants.runAs(event) {
             tx.executeWithoutResult {
-                val at: Instant = event.occurredAt
+                // At the column's precision: compared with the event's nanoseconds, a stored instant always looks older.
+                val at: Instant = event.occurredAt.truncatedTo(ChronoUnit.MICROS)
                 if (deadlines.insert(taskId, tenants.current().value, type, assignee, dueDate, open, at) == 0) {
                     deadlines.update(taskId, assignee, dueDate, open, at)
                 }
