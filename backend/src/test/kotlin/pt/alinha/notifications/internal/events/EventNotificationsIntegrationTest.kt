@@ -345,7 +345,7 @@ class EventNotificationsIntegrationTest {
     }
 
     @Test
-    fun `a validated roadmap tells the Designated Officer, naming who validated it`() {
+    fun `a validated roadmap tells the Designated Officer, naming who validated it only in the e-mail`() {
         directory.names[consultant] = "Marta Ferreira"
 
         publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), consultant))
@@ -353,7 +353,8 @@ class EventNotificationsIntegrationTest {
         val email = awaitDelivery(officerEmail, "roadmap-validated")
         assertThat(email.subject).isEqualTo("Plano de ação e riscos validados")
         val notice = awaitNotice("ana")
-        assertThat(notice.body).isEqualTo("Marta Ferreira validou o plano de ação. Já pode ver os riscos da empresa.")
+        assertThat(notice.body).isEqualTo("O plano de ação foi validado. Já pode ver os riscos da empresa.")
+        assertThat(notice.title + notice.body).doesNotContain("Marta Ferreira")
         assertThat(notice.link).isEqualTo("/org/${tenant.value}/risks")
         assertThat(deliveries().map { it.recipient }).containsExactly(officerEmail)
         assertThat(inbox("rui")).isEmpty()
@@ -364,7 +365,8 @@ class EventNotificationsIntegrationTest {
     fun `a roadmap validated by someone the directory cannot name still tells the Designated Officer`() {
         publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "gone"))
 
-        assertThat(awaitNotice("ana").body).startsWith("A equipa de consultoria validou o plano de ação.")
+        awaitDelivery(officerEmail, "roadmap-validated")
+        assertThat(awaitNotice("ana").body).isEqualTo("O plano de ação foi validado. Já pode ver os riscos da empresa.")
     }
 
     @Test

@@ -19,6 +19,7 @@ import pt.alinha.notifications.internal.EmailTemplates
 import pt.alinha.notifications.internal.inapp.InAppNotifications
 import pt.alinha.notifications.internal.inapp.NewNotification
 import pt.alinha.notifications.internal.inapp.NotificationKind
+import pt.alinha.notifications.internal.takeWhole
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.events.ConsultantAssigned
@@ -104,7 +105,10 @@ class EventNotifications(
         }
     }
 
-    /** The Designated Officer learns that the consultant validated the action plan, so the client now sees it. */
+    /**
+     * The Designated Officer learns that the consultant validated the action plan, so the client now sees it. Only
+     * the e-mail names the validator: notices are kept with no end date, so the bell stores no one's name.
+     */
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
     fun on(event: RoadmapValidated) = handle(
@@ -116,7 +120,7 @@ class EventNotifications(
         officers.forEach {
             tell(
                 it, NotificationKind.ROADMAP, ROADMAP_VALIDATED, params(organization) + ("validator" to validator),
-                body = "$validator validou o plano de ação. Já pode ver os riscos da empresa.",
+                body = ROADMAP_VALIDATED_BODY,
                 link = clientLink(event.tenantId, "risks"),
             )
         }
@@ -194,7 +198,7 @@ class EventNotifications(
     /** Fit for a subject line, which takes no line break and has a length limit: a bad name must not lose the e-mail. */
     private fun organizationName(): String = organizations.currentProfile()?.name?.let(::fit) ?: UNNAMED_ORGANIZATION
 
-    private fun fit(text: String) = text.replace(BLANKS, " ").trim().take(MAX_NAME)
+    private fun fit(text: String) = text.replace(BLANKS, " ").trim().takeWhole(MAX_NAME)
 
     private fun deadline(due: LocalDate?) = due?.let { "Prazo: ${it.format(DAY)}" } ?: "Sem prazo definido"
 
@@ -223,5 +227,6 @@ class EventNotifications(
         const val UNNAMED_ORGANIZATION = "Organização sem nome"
         const val UNNAMED_TASK = "Nova tarefa"
         const val CONSULTANCY_TEAM = "A equipa de consultoria"
+        const val ROADMAP_VALIDATED_BODY = "O plano de ação foi validado. Já pode ver os riscos da empresa."
     }
 }
