@@ -14,7 +14,22 @@ class NotificationsPlugin : AlinhaPlugin {
         kind = PluginKind.FEATURE,
         version = "0.1.0",
         publishes = setOf(),
-        consumes = setOf(),
-        permissions = setOf(),
+        // E-mails and in-app notices about these events (alinha#217, notifications#4): EventNotifications. Task
+        // deadlines for the reminders (notifications#5): TaskDeadlines.
+        consumes = setOf("ConsultantAssigned", "AssessmentSubmitted", "TaskAssigned", "TaskCompleted", "RoadmapValidated"),
+        permissions = setOf(READ, EDIT),
+        // Everyone with an organization reads only their own notices: the queries filter by the caller, not the role.
+        rolePermissions = mapOf(
+            "responsible" to setOf(READ, EDIT),
+            "analyst" to setOf(READ, EDIT),
+            "consultant" to setOf(READ, EDIT),
+        ),
     )
+
+    companion object {
+        /** The caller's own notices (the bell). */
+        const val READ = "notification:read"
+        /** Marking the caller's own notices as read. */
+        const val EDIT = "notification:edit"
+    }
 }

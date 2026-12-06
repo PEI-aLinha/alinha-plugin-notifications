@@ -1,0 +1,433 @@
+package pt.alinha.notifications.internal.events
+
+import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.SpringBootConfiguration
+import org.springframework.boot.autoconfigure.AutoConfigurationPackage
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.postgresql.PostgreSQLContainer
+import pt.alinha.assessment.events.AssessmentSubmitted
+import pt.alinha.core.audit.internal.AuditActor
+import pt.alinha.core.audit.internal.JpaAuditTrail
+import pt.alinha.core.tenant.TenantContext
+import pt.alinha.core.tenant.internal.HibernateTenantResolver
+import pt.alinha.core.tenant.internal.JwtTenantContext
+import pt.alinha.core.tenant.internal.ScopedCorrelationContext
+import pt.alinha.notifications.internal.AsyncConfig
+import pt.alinha.notifications.internal.EmailDelivery
+import pt.alinha.notifications.internal.EmailDeliveryRepository
+import pt.alinha.notifications.internal.EmailSender
+import pt.alinha.notifications.internal.EmailTemplates
+import pt.alinha.notifications.internal.FakeMailSender
+import pt.alinha.notifications.internal.OutboxEmailService
+import pt.alinha.organization.events.ConsultantAssigned
+import pt.alinha.pluginapi.TenantId
+import org.springframework.data.domain.PageRequest
+import pt.alinha.assessment.events.RoadmapValidated
+import pt.alinha.notifications.internal.inapp.InAppNotifications
+import pt.alinha.notifications.internal.inapp.Notification
+import pt.alinha.notifications.internal.inapp.NotificationRepository
+import pt.alinha.organization.api.TaskStatus
+import pt.alinha.organization.api.TaskView
+import pt.alinha.organization.events.TaskAssigned
+import java.time.Instant
+import java.time.LocalDate
+import java.time.Duration
+import java.util.UUID
+
+/**
+ * The e-mails and in-app notices the platform's events send (alinha#217, notifications#3, #4): each test publishes the
+ * real event in a committed transaction, as its plugin does, and waits for what it must queue.
+ */
+/** "ao/à" or "o/a" before a person's name: copy must say "a {nome}" or speak to the reader ("si"). */
+private val GENDERED = Regex("(^|\\s)(?i:ao|à|o|a|do|da|pelo|pela)\\s+\\p{Lu}\\p{Ll}+\\s+\\p{Lu}")
+
+@Testcontainers
+// No web environment: runAs refuses inside a request.
+@SpringBootTest(classes = [EventNotificationsTestApplication::class], webEnvironment = SpringBootTest.WebEnvironment.NONE)
+class EventNotificationsIntegrationTest {
+    companion object {
+        @Container
+        @JvmStatic
+        val postgres = PostgreSQLContainer("postgres:17")
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun datasource(registry: DynamicPropertyRegistry) {
+            registry.add("spring.datasource.url", postgres::getJdbcUrl)
+            registry.add("spring.datasource.username", postgres::getUsername)
+            registry.add("spring.datasource.password", postgres::getPassword)
+            registry.add("spring.jpa.hibernate.ddl-auto") { "validate" }
+            registry.add("spring.flyway.locations") { "classpath:db/migration/core,classpath:db/migration/notifications" }
+            registry.add("ALINHA_PUBLIC_URL") { "https://app.alinha.test/" }
+        }
+    }
+
+    @Autowired private lateinit var events: ApplicationEventPublisher
+    @Autowired private lateinit var tx: TransactionTemplate
+    @Autowired private lateinit var tenants: TenantContext
+    @Autowired private lateinit var deliveries: EmailDeliveryRepository
+    @Autowired private lateinit var consultants: FakeConsultantContacts
+    @Autowired private lateinit var members: FakeTenantMembership
+    @Autowired private lateinit var organizations: FakeOrganizationApi
+    @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired private lateinit var notifications: NotificationRepository
+    @Autowired private lateinit var taskApi: FakeTaskApi
+    @Autowired private lateinit var directory: FakeUserDirectory
+
+    private val tenant = TenantId(UUID.randomUUID())
+    private val consultant = "consultant-${UUID.randomUUID()}"
+    private val consultantEmail = "marta-${UUID.randomUUID()}@alinha.test"
+    private val officerEmail = "ana-${UUID.randomUUID()}@empresa.test"
+    private val analystEmail = "rui-${UUID.randomUUID()}@empresa.test"
+
+    @BeforeEach
+    fun organizationWithPeople() {
+        consultants.byTenant[tenant.value] = mapOf(consultant to consultantEmail)
+        members.byTenant[tenant.value] = listOf(
+            FakeTenantMembership.member("ana", officerEmail, "responsible"),
+            FakeTenantMembership.member("rui", analystEmail, "analyst"),
+        )
+        organizations.names[tenant.value] = "Metalúrgica Exemplo"
+    }
+
+    private fun publish(event: Any) = tx.executeWithoutResult { events.publishEvent(event) }
+
+    private fun deliveries(): List<EmailDelivery> = tenants.runAs(tenant) { tx.execute { deliveries.findAll() }!! }
+
+    private fun awaitDelivery(to: String, template: String): EmailDelivery {
+        await().atMost(Duration.ofSeconds(10)).until { deliveries().any { it.recipient == to && it.template == template } }
+        return deliveries().single { it.recipient == to && it.template == template }
+    }
+
+    private fun inbox(subject: String, tenant: TenantId = this.tenant): List<Notification> = tenants.runAs(tenant) {
+        tx.execute { notifications.findByRecipientOrderByCreatedAtDescIdDesc(subject, PageRequest.of(0, 50)).content }!!
+    }
+
+    private fun awaitNotice(subject: String): Notification {
+        await().atMost(Duration.ofSeconds(10)).until { inbox(subject).isNotEmpty() }
+        return inbox(subject).single()
+    }
+
+    private fun task(id: UUID, title: String = "Registar os ativos da empresa", link: String? = "assets") = TaskView(
+        id = id, type = "risk-assets-asset", typeLabel = "Registo de ativos", reference = "r-1", title = title,
+        link = link, assigneeId = "rui", dueDate = LocalDate.of(2026, 12, 18), status = TaskStatus.OPEN,
+        assignedAt = Instant.now(), completedAt = null,
+    )
+
+    private fun taskAssigned(id: UUID, assignee: String = "rui") =
+        TaskAssigned(tenant, UUID.randomUUID(), id, "risk-assets-asset", "r-1", assignee, LocalDate.of(2026, 12, 18))
+
+    private fun consultantAssigned() =
+        ConsultantAssigned(tenant, UUID.randomUUID(), UUID.randomUUID(), consultant)
+
+    @Test
+    fun `a consultant assignment tells the consultant and the Designated Officer, in Portuguese`() {
+        // Act
+        publish(consultantAssigned())
+
+        // Assert
+        val toConsultant = awaitDelivery(consultantEmail, "consultant-assigned")
+        assertThat(toConsultant.subject).isEqualTo("Nova organização atribuída: Metalúrgica Exemplo")
+        val toOfficer = awaitDelivery(officerEmail, "consultant-assigned-officer")
+        assertThat(toOfficer.subject).isEqualTo("A sua organização já tem acompanhamento de consultoria")
+        assertThat(deliveries().none { it.recipient == analystEmail }).isTrue()
+    }
+
+    @Test
+    fun `the same assignment delivered twice sends each e-mail once`() {
+        val event = consultantAssigned()
+
+        publish(event)
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        publish(event)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries().count { it.recipient == consultantEmail }).isEqualTo(1)
+            assertThat(deliveries().count { it.recipient == officerEmail }).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `assigning the same consultant again later tells them again`() {
+        val first = consultantAssigned()
+
+        publish(first)
+        publish(first.copy(occurredAt = first.occurredAt.plusSeconds(60)))
+
+        await().atMost(Duration.ofSeconds(10)).until { deliveries().count { it.recipient == consultantEmail } == 2 }
+    }
+
+    @Test
+    fun `the same submission delivered twice sends the e-mail once`() {
+        val event = AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID())
+
+        publish(event)
+        awaitDelivery(consultantEmail, "assessment-submitted")
+        publish(event)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).hasSize(1) }
+    }
+
+    @Test
+    fun `two deliveries of one event at once send each e-mail once`() {
+        val event = consultantAssigned()
+
+        // One transaction, two publications: both listeners run in parallel.
+        tx.executeWithoutResult { repeat(2) { events.publishEvent(event) } }
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).hasSize(2) }
+    }
+
+    @Test
+    fun `an event whose e-mails fail to queue is not recorded, so its redelivery sends them`() {
+        val event = consultantAssigned()
+        val working = members.byTenant.getValue(tenant.value)
+        members.byTenant[tenant.value] = listOf(FakeTenantMembership.member("ana", "not an address", "responsible"))
+        publish(event)
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).isEmpty() }
+
+        members.byTenant[tenant.value] = working
+        publish(event)
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        awaitDelivery(consultantEmail, "consultant-assigned")
+    }
+
+    @Test
+    fun `a consultant without an address does not stop the Designated Officer's e-mail`() {
+        consultants.byTenant[tenant.value] = emptyMap()
+
+        publish(consultantAssigned())
+
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        assertThat(deliveries()).hasSize(1)
+    }
+
+    @Test
+    fun `a name with line breaks or too long for a subject still gets its e-mail`() {
+        organizations.names[tenant.value] = "Metalúrgica\r\nExemplo " + "x".repeat(200)
+
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+
+        val email = awaitDelivery(consultantEmail, "assessment-submitted")
+        assertThat(email.subject).startsWith("Metalúrgica Exemplo xxx").endsWith(" submeteu a avaliação")
+        assertThat(email.subject.length).isLessThanOrEqualTo(200)
+    }
+
+    @Test
+    fun `a submitted assessment tells the organization's consultants`() {
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+
+        val email = awaitDelivery(consultantEmail, "assessment-submitted")
+        assertThat(email.subject).isEqualTo("Metalúrgica Exemplo submeteu a avaliação")
+        assertThat(deliveries().none { it.recipient == officerEmail }).isTrue()
+    }
+
+    @Test
+    fun `an organization without a consultant e-mail queues nothing and does not fail`() {
+        consultants.byTenant[tenant.value] = emptyMap()
+        val assessment = UUID.randomUUID()
+
+        val event = AssessmentSubmitted(tenant, UUID.randomUUID(), assessment)
+
+        publish(event)
+
+        // Marked as handled: a retry later would not send it twice either.
+        await().atMost(Duration.ofSeconds(10)).until {
+            jdbc.queryForObject(
+                "select count(*) from notifications.event_email where event_key = ?", Int::class.java,
+                "AssessmentSubmitted:$assessment:${event.occurredAt}",
+            ) == 1
+        }
+        assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
+    fun `each organization's event reaches its own consultant only`() {
+        val other = TenantId(UUID.randomUUID())
+        val otherEmail = "joao-${UUID.randomUUID()}@alinha.test"
+        consultants.byTenant[other.value] = mapOf("other-consultant" to otherEmail)
+        organizations.names[other.value] = "Outra Empresa"
+
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+        publish(AssessmentSubmitted(other, UUID.randomUUID(), UUID.randomUUID()))
+
+        awaitDelivery(consultantEmail, "assessment-submitted")
+        val seenByOther = { tenants.runAs(other) { tx.execute { deliveries.findAll() }!! } }
+        await().atMost(Duration.ofSeconds(10)).until { seenByOther().isNotEmpty() }
+        assertThat(seenByOther().map { it.recipient }).containsExactly(otherEmail)
+        assertThat(deliveries().map { it.recipient }).containsExactly(consultantEmail)
+    }
+
+    @Test
+    fun `the e-mails of one organization are queued under that organization only`() {
+        publish(consultantAssigned())
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+
+        val other = TenantId(UUID.randomUUID())
+        val seenByOther = tenants.runAs(other) { tx.execute { deliveries.findAll() }!! }
+        assertThat(seenByOther.none { it.recipient == officerEmail }).isTrue()
+    }
+
+    @Test
+    fun `a task assigned to an analyst tells that analyst only, by e-mail and in the app`() {
+        // Arrange
+        val id = UUID.randomUUID()
+        taskApi.byTenant[tenant.value] = listOf(task(id))
+
+        // Act
+        publish(taskAssigned(id))
+
+        // Assert
+        val email = awaitDelivery(analystEmail, "task-assigned")
+        assertThat(email.subject).isEqualTo("Pedido a si: Registar os ativos da empresa")
+        val notice = awaitNotice("rui")
+        assertThat(notice.title).isEqualTo("Pedido a si: Registar os ativos da empresa")
+        assertThat(notice.body).isEqualTo("Registo de ativos. Prazo: 18/12/2026.")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}/assets")
+        assertThat(notice.kind).isEqualTo("task")
+        assertThat(notice.emailed).isTrue()
+        assertThat(deliveries().map { it.recipient }).containsExactly(analystEmail)
+        assertThat(inbox("ana")).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+    }
+
+    @Test
+    fun `the same task assignment delivered twice sends one e-mail and one notice`() {
+        val id = UUID.randomUUID()
+        taskApi.byTenant[tenant.value] = listOf(task(id))
+        val event = taskAssigned(id)
+
+        publish(event)
+        awaitNotice("rui")
+        publish(event)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).hasSize(1)
+            assertThat(inbox("rui")).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `a task given to someone outside the organization tells nobody`() {
+        val id = UUID.randomUUID()
+        taskApi.byTenant[tenant.value] = listOf(task(id))
+        val event = taskAssigned(id, assignee = "stranger")
+
+        publish(event)
+
+        await().atMost(Duration.ofSeconds(10)).until {
+            jdbc.queryForObject(
+                "select count(*) from notifications.event_email where event_key = ?", Int::class.java,
+                "TaskAssigned:$id:${event.occurredAt}",
+            ) == 1
+        }
+        assertThat(deliveries()).isEmpty()
+        assertThat(inbox("stranger")).isEmpty()
+    }
+
+    @Test
+    fun `a validated roadmap tells the Designated Officer, naming who validated it only in the e-mail`() {
+        directory.names[consultant] = "Marta Ferreira"
+
+        publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), consultant))
+
+        val email = awaitDelivery(officerEmail, "roadmap-validated")
+        assertThat(email.subject).isEqualTo("Plano de ação e riscos validados")
+        val notice = awaitNotice("ana")
+        assertThat(notice.body).isEqualTo("O plano de ação foi validado. Já pode ver os riscos da empresa.")
+        assertThat(notice.title + notice.body).doesNotContain("Marta Ferreira")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}/risks")
+        assertThat(deliveries().map { it.recipient }).containsExactly(officerEmail)
+        assertThat(inbox("rui")).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+    }
+
+    @Test
+    fun `a roadmap validated by someone the directory cannot name still tells the Designated Officer`() {
+        publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "gone"))
+
+        awaitDelivery(officerEmail, "roadmap-validated")
+        assertThat(awaitNotice("ana").body).isEqualTo("O plano de ação foi validado. Já pode ver os riscos da empresa.")
+    }
+
+    @Test
+    fun `a submitted assessment shows in each consultant's bell`() {
+        publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
+
+        val notice = awaitNotice(consultant)
+        assertThat(notice.title).isEqualTo("Metalúrgica Exemplo submeteu a avaliação")
+        assertThat(notice.link).isEqualTo("/portfolio/${tenant.value}")
+        assertThat(inbox("ana")).isEmpty()
+    }
+
+    @Test
+    fun `a consultant assignment shows in the consultant's and the Designated Officer's bells`() {
+        publish(consultantAssigned())
+
+        assertThat(awaitNotice(consultant).title).isEqualTo("Nova organização atribuída: Metalúrgica Exemplo")
+        assertThat(awaitNotice("ana").link).isEqualTo("/org/${tenant.value}")
+        assertThat(inbox("rui")).isEmpty()
+    }
+
+    @Test
+    fun `a person without an address still gets the notice in the app`() {
+        members.byTenant[tenant.value] = listOf(FakeTenantMembership.member("ana", null, "responsible"))
+
+        publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), consultant))
+
+        assertThat(awaitNotice("ana").emailed).isFalse()
+        assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
+    fun `no notice speaks to a person with a gendered article`() {
+        val id = UUID.randomUUID()
+        taskApi.byTenant[tenant.value] = listOf(task(id))
+        directory.names[consultant] = "Marta Ferreira"
+
+        publish(taskAssigned(id))
+        publish(RoadmapValidated(tenant, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), consultant))
+        publish(consultantAssigned())
+
+        await().atMost(Duration.ofSeconds(10)).until { inbox("rui").isNotEmpty() && inbox("ana").size == 2 }
+        val texts = (inbox("rui") + inbox("ana") + inbox(consultant)).flatMap { listOf(it.title, it.body) }
+        assertThat(texts).noneMatch { GENDERED.containsMatchIn(it) }
+    }
+
+}
+
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@AutoConfigurationPackage(basePackages = ["pt.alinha.core", "pt.alinha.notifications"])
+@Import(
+    JwtTenantContext::class, HibernateTenantResolver::class, ScopedCorrelationContext::class,
+    AuditActor::class, JpaAuditTrail::class,
+    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, FakeMailSender::class,
+    Notices::class, EventNotifications::class, InAppNotifications::class,
+)
+class EventNotificationsTestApplication {
+    @Bean fun consultantContacts(tenants: TenantContext) = FakeConsultantContacts(tenants)
+    @Bean fun tenantMembership(tenants: TenantContext) = FakeTenantMembership(tenants)
+    @Bean fun organizationApi(tenants: TenantContext) = FakeOrganizationApi(tenants)
+    @Bean fun taskApi(tenants: TenantContext) = FakeTaskApi(tenants)
+    @Bean fun userDirectory() = FakeUserDirectory()
+}
