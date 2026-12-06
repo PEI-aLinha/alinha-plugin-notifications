@@ -14,11 +14,8 @@ permissions:
 
 jobs:
   ci:
-    # ConsultantContacts is in the main repo's feat/event-consumers (alinha#217). Back to @main, without main-ref,
-    # once that branch merges.
-    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@feat/event-consumers
+    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@main
     with:
-      main-ref: feat/event-consumers
       plugin-path: plugins/feature/notifications
       gradle-project: notifications
       npm-package: "@alinha/plugin-notifications"
