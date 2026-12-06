@@ -19,6 +19,8 @@ jobs:
       plugin-path: plugins/feature/notifications
       gradle-project: notifications
       npm-package: "@alinha/plugin-notifications"
+      # Coordinated change with the main repo's chore/remove-plugin-pings (docs/rbac.md without the ping): back to main before merging.
+      main-ref: chore/remove-plugin-pings
     secrets:
       ALINHA_READ_TOKEN: ${{ secrets.ALINHA_READ_TOKEN }}   # private repos only
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
