@@ -16,7 +16,10 @@ class NotificationsPlugin : AlinhaPlugin {
         publishes = setOf(),
         // E-mails and in-app notices about these events (alinha#217, notifications#4): EventNotifications. Task
         // deadlines for the reminders (notifications#5): TaskDeadlines.
-        consumes = setOf("ConsultantAssigned", "AssessmentSubmitted", "TaskAssigned", "TaskCompleted", "RoadmapValidated"),
+        consumes = setOf(
+            "ConsultantAssigned", "AssessmentSubmitted", "TaskAssigned", "TaskCompleted", "RoadmapValidated",
+            "ConversationSubmittedForReview", "ConversationReviewed",
+        ),
         permissions = setOf(READ, EDIT),
         // Everyone with an organization reads only their own notices: the queries filter by the caller, not the role.
         rolePermissions = mapOf(

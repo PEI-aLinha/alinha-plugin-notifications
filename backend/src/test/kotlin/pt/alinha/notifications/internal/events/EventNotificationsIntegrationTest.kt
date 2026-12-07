@@ -20,6 +20,8 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import pt.alinha.assessment.events.AssessmentSubmitted
+import pt.alinha.core.aigateway.ConversationReviewed
+import pt.alinha.core.aigateway.ConversationSubmittedForReview
 import pt.alinha.core.audit.internal.AuditActor
 import pt.alinha.core.audit.internal.JpaAuditTrail
 import pt.alinha.core.tenant.TenantContext
@@ -230,6 +232,74 @@ class EventNotificationsIntegrationTest {
         val email = awaitDelivery(consultantEmail, "assessment-submitted")
         assertThat(email.subject).startsWith("Metalúrgica Exemplo xxx").endsWith(" submeteu a avaliação")
         assertThat(email.subject.length).isLessThanOrEqualTo(200)
+    }
+
+    @Test
+    fun `a conversation awaiting review tells the consultants, with a link that opens it, and no conversation text`() {
+        // Arrange
+        val conversation = UUID.randomUUID()
+
+        // Act
+        publish(ConversationSubmittedForReview(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui"))
+
+        // Assert
+        val email = awaitDelivery(consultantEmail, "conversation-submitted")
+        assertThat(email.subject).isEqualTo("Resposta do assistente para rever")
+        val notice = awaitNotice(consultant)
+        assertThat(notice.title).isEqualTo("Resposta do assistente para rever")
+        assertThat(notice.body).isEqualTo("Um pedido ao assistente de IA aguarda a sua revisão antes de chegar ao cliente.")
+        assertThat(notice.link).isEqualTo("/portfolio/${tenant.value}?chat=$conversation")
+        assertThat(notice.kind).isEqualTo("assistant")
+        assertThat(deliveries().map { it.recipient }).containsExactly(consultantEmail)
+        assertThat(inbox("rui")).isEmpty()
+    }
+
+    @Test
+    fun `a reviewed conversation tells its owner only, by e-mail and in the app`() {
+        // Arrange
+        val conversation = UUID.randomUUID()
+
+        // Act
+        publish(ConversationReviewed(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui"))
+
+        // Assert
+        val email = awaitDelivery(analystEmail, "conversation-reviewed")
+        assertThat(email.subject).isEqualTo("A sua conversa foi revista")
+        val notice = awaitNotice("rui")
+        assertThat(notice.title).isEqualTo("A sua conversa foi revista")
+        assertThat(notice.body).isEqualTo("A consultora reviu a resposta do assistente. Já a pode ver.")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}?chat=$conversation")
+        assertThat(notice.kind).isEqualTo("assistant")
+        assertThat(deliveries().map { it.recipient }).containsExactly(analystEmail)
+        assertThat(inbox("ana")).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+    }
+
+    @Test
+    fun `the same review events delivered twice send one e-mail and one notice each`() {
+        val submitted = ConversationSubmittedForReview(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui")
+        val reviewed = ConversationReviewed(tenant, UUID.randomUUID(), Instant.now(), submitted.conversationId, "rui")
+
+        publish(submitted)
+        publish(reviewed)
+        awaitNotice(consultant)
+        awaitNotice("rui")
+        publish(submitted)
+        publish(reviewed)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).hasSize(2)
+            assertThat(inbox(consultant)).hasSize(1)
+            assertThat(inbox("rui")).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `a conversation reviewed for someone no longer in the organization tells nobody`() {
+        publish(ConversationReviewed(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "gone"))
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(deliveries()).isEmpty() }
     }
 
     @Test
