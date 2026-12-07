@@ -255,6 +255,20 @@ class EventNotificationsIntegrationTest {
     }
 
     @Test
+    fun `a conversation awaiting review never tells its owner, even when the owner is a consultant`() {
+        val other = "joana-${UUID.randomUUID()}"
+        consultants.byTenant[tenant.value] = mapOf(consultant to consultantEmail, other to "joana@alinha.test")
+
+        publish(ConversationSubmittedForReview(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), consultant))
+
+        awaitNotice(other)
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(inbox(consultant)).isEmpty()
+            assertThat(deliveries().map { it.recipient }).containsExactly("joana@alinha.test")
+        }
+    }
+
+    @Test
     fun `a reviewed conversation tells its owner only, by e-mail and in the app`() {
         // Arrange
         val conversation = UUID.randomUUID()
@@ -267,7 +281,7 @@ class EventNotificationsIntegrationTest {
         assertThat(email.subject).isEqualTo("A sua conversa foi revista")
         val notice = awaitNotice("rui")
         assertThat(notice.title).isEqualTo("A sua conversa foi revista")
-        assertThat(notice.body).isEqualTo("A consultora reviu a resposta do assistente. Já a pode ver.")
+        assertThat(notice.body).isEqualTo("A resposta do assistente foi revista. Já a pode ver.")
         assertThat(notice.link).isEqualTo("/org/${tenant.value}?chat=$conversation")
         assertThat(notice.kind).isEqualTo("assistant")
         assertThat(deliveries().map { it.recipient }).containsExactly(analystEmail)

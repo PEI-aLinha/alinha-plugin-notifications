@@ -144,7 +144,10 @@ class EventNotifications(
     fun on(event: ConversationSubmittedForReview) = handle(
         event,
         key = "ConversationSubmittedForReview:${event.conversationId}:${event.occurredAt}",
-        lookup = { consultants.consultantEmails().map { (subject, email) -> Person(subject, email) } },
+        // Never the owner: a consultant does not review their own conversation (ADR 0016).
+        lookup = {
+            consultants.consultantEmails().filterKeys { it != event.ownerSub }.map { (subject, email) -> Person(subject, email) }
+        },
     ) { recipients ->
         if (recipients.isEmpty()) log.warn("Conversation {} awaits review, but its organization has no consultant", event.conversationId)
         val organization = organizationName()
@@ -225,7 +228,7 @@ class EventNotifications(
         const val CONVERSATION_SUBMITTED = "conversation-submitted"
         const val CONVERSATION_REVIEWED = "conversation-reviewed"
         const val CONVERSATION_SUBMITTED_BODY = "Um pedido ao assistente de IA aguarda a sua revisão antes de chegar ao cliente."
-        const val CONVERSATION_REVIEWED_BODY = "A consultora reviu a resposta do assistente. Já a pode ver."
+        const val CONVERSATION_REVIEWED_BODY = "A resposta do assistente foi revista. Já a pode ver."
         /** Only before the organization registers its profile, which comes before both events. */
         const val UNNAMED_ORGANIZATION = "Organização sem nome"
         const val UNNAMED_TASK = "Nova tarefa"
