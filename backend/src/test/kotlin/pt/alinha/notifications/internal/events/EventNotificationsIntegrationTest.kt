@@ -298,8 +298,67 @@ class EventNotificationsIntegrationTest {
     fun `a conversation reviewed for someone no longer in the organization tells nobody`() {
         publish(ConversationReviewed(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "gone"))
 
-        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
-            .untilAsserted { assertThat(deliveries()).isEmpty() }
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).isEmpty()
+            assertThat(inbox("gone")).isEmpty()
+            assertThat(inbox("rui")).isEmpty()
+            assertThat(inbox("ana")).isEmpty()
+        }
+    }
+
+    private fun handled(key: String) = jdbc.queryForObject(
+        "select count(*) from notifications.event_email where event_key = ?", Int::class.java, key,
+    ) == 1
+
+    @Test
+    fun `a conversation awaiting review in an organization without a consultant sends nothing and does not fail`() {
+        consultants.byTenant[tenant.value] = emptyMap()
+        val event = ConversationSubmittedForReview(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui")
+
+        publish(event)
+
+        // Handled (recorded) without a crash, and nobody told.
+        await().atMost(Duration.ofSeconds(10)).until { handled("ConversationSubmittedForReview:${event.conversationId}:${event.occurredAt}") }
+        assertThat(deliveries()).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+        assertThat(inbox("rui")).isEmpty()
+    }
+
+    @Test
+    fun `a conversation awaiting review in another organization does not tell this organization's consultants`() {
+        val other = TenantId(UUID.randomUUID())
+        val otherConsultant = "other-consultant-${UUID.randomUUID()}"
+        val otherEmail = "joao-${UUID.randomUUID()}@alinha.test"
+        consultants.byTenant[other.value] = mapOf(otherConsultant to otherEmail)
+        organizations.names[other.value] = "Outra Empresa"
+
+        publish(ConversationSubmittedForReview(other, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui"))
+
+        await().atMost(Duration.ofSeconds(10)).until { inbox(otherConsultant, other).isNotEmpty() }
+        val seenByOther = tenants.runAs(other) { tx.execute { deliveries.findAll() }!! }
+        assertThat(seenByOther.map { it.recipient }).containsExactly(otherEmail)
+        assertThat(deliveries()).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+        assertThat(inbox(consultant, other)).isEmpty()
+    }
+
+    @Test
+    fun `a conversation reviewed in another organization for this organization's member stays silent`() {
+        val other = TenantId(UUID.randomUUID())
+        members.byTenant[other.value] = emptyList()
+        organizations.names[other.value] = "Outra Empresa"
+
+        // "rui" is a member of this tenant only; the event is the other tenant's.
+        val event = ConversationReviewed(other, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui")
+        publish(event)
+
+        await().atMost(Duration.ofSeconds(10)).until {
+            tenants.runAs(other) { handled("ConversationReviewed:${event.conversationId}:${event.occurredAt}") }
+        }
+        assertThat(deliveries()).isEmpty()
+        assertThat(inbox("rui")).isEmpty()
+        assertThat(inbox("rui", other)).isEmpty()
+        assertThat(tenants.runAs(other) { tx.execute { deliveries.findAll() }!! }).isEmpty()
     }
 
     @Test
