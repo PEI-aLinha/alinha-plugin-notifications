@@ -7,6 +7,8 @@ import org.springframework.transaction.event.TransactionalEventListener
 import org.springframework.transaction.support.TransactionTemplate
 import pt.alinha.assessment.events.AssessmentSubmitted
 import pt.alinha.assessment.events.RoadmapValidated
+import pt.alinha.core.aigateway.ConversationReviewed
+import pt.alinha.core.aigateway.ConversationSubmittedForReview
 import pt.alinha.core.identity.DisplayNameKind
 import pt.alinha.core.identity.UserDirectory
 import pt.alinha.core.tenant.ConsultantContacts
@@ -21,6 +23,7 @@ import pt.alinha.organization.events.TaskAssigned
 import pt.alinha.pluginapi.DomainEvent
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 /**
  * The notices other plugins' events send (alinha#217; notifications#3, #4), by e-mail and in the app's bell, in
@@ -133,6 +136,50 @@ class EventNotifications(
     }
 
     /**
+     * The organization's consultants learn that an assistant reply waits for their review before the client sees it
+     * (alinha#350, ADR 0016). The event carries ids only, and no conversation text is ever fetched here.
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: ConversationSubmittedForReview) = handle(
+        event,
+        key = "ConversationSubmittedForReview:${event.conversationId}:${event.occurredAt}",
+        // Never the owner: a consultant does not review their own conversation (ADR 0016).
+        lookup = {
+            consultants.consultantEmails().filterKeys { it != event.ownerSub }.map { (subject, email) -> Person(subject, email) }
+        },
+    ) { recipients ->
+        if (recipients.isEmpty()) log.warn("Conversation {} awaits review, but its organization has no consultant", event.conversationId)
+        val organization = organizationName()
+        recipients.forEach {
+            tell(
+                it, NotificationKind.ASSISTANT, CONVERSATION_SUBMITTED, params(organization),
+                body = CONVERSATION_SUBMITTED_BODY,
+                link = notices.portfolioLink(event.tenantId) + chat(event.conversationId),
+            )
+        }
+    }
+
+    /** The conversation's owner, and nobody else, learns that a consultant reviewed the assistant's replies. */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: ConversationReviewed) = handle(
+        event,
+        key = "ConversationReviewed:${event.conversationId}:${event.occurredAt}",
+        lookup = { members.members().firstOrNull { it.subject == event.ownerSub }?.let { Person(it.subject, it.email) } },
+    ) { owner ->
+        if (owner == null) {
+            log.warn("Conversation {} reviewed, but its owner is no longer a member: nobody told", event.conversationId)
+            return@handle
+        }
+        tell(
+            owner, NotificationKind.ASSISTANT, CONVERSATION_REVIEWED, params(organizationName()),
+            body = CONVERSATION_REVIEWED_BODY,
+            link = notices.clientLink(event.tenantId) + chat(event.conversationId),
+        )
+    }
+
+    /**
      * Takes [event] once: [lookup] runs outside any transaction (it may call the identity provider), then [deliver]
      * runs in the transaction that records the event, so its e-mails and notices exist only if it is recorded.
      */
@@ -165,6 +212,9 @@ class EventNotifications(
 
     private fun deadline(due: LocalDate?) = due?.let { "Prazo: ${it.format(DAY)}" } ?: "Sem prazo definido"
 
+    /** Opens the shell's assistant on that conversation, on any page of the area. */
+    private fun chat(conversation: UUID) = "?chat=$conversation"
+
     private fun params(organization: String) = mapOf("organization" to organization)
 
     private companion object {
@@ -175,6 +225,10 @@ class EventNotifications(
         const val ASSESSMENT_SUBMITTED = "assessment-submitted"
         const val ROADMAP_VALIDATED = "roadmap-validated"
         const val TASK_ASSIGNED = "task-assigned"
+        const val CONVERSATION_SUBMITTED = "conversation-submitted"
+        const val CONVERSATION_REVIEWED = "conversation-reviewed"
+        const val CONVERSATION_SUBMITTED_BODY = "Um pedido ao assistente de IA aguarda a sua revisão antes de chegar ao cliente."
+        const val CONVERSATION_REVIEWED_BODY = "A resposta do assistente foi revista. Já a pode ver."
         /** Only before the organization registers its profile, which comes before both events. */
         const val UNNAMED_ORGANIZATION = "Organização sem nome"
         const val UNNAMED_TASK = "Nova tarefa"

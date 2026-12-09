@@ -25,7 +25,7 @@ data class NewNotification(
 )
 
 /** What a notice is about; the page picks its icon from it. Stored lower-case, as the contract shows it. */
-enum class NotificationKind { TASK, ASSESSMENT, ROADMAP, ORGANIZATION;
+enum class NotificationKind { TASK, ASSESSMENT, ROADMAP, ORGANIZATION, ASSISTANT;
 
     val value: String get() = name.lowercase()
 }

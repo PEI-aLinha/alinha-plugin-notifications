@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { BadgeCheck, Building2, ClipboardCheck, ClipboardList, Mail } from 'lucide-react'
+import { BadgeCheck, Building2, ClipboardCheck, ClipboardList, Mail, Sparkles } from 'lucide-react'
 import type { NotificationDto } from '@alinha/api-client'
 import { formatDateTime, formatRelativeTime } from '@alinha/plugin-sdk'
 import { cn } from '@alinha/ui'
@@ -9,6 +9,7 @@ const ICONS: Record<NotificationDto['kind'], ComponentType<{ className?: string 
   assessment: ClipboardCheck,
   roadmap: BadgeCheck,
   organization: Building2,
+  assistant: Sparkles,
 }
 
 interface NoticeListProps {

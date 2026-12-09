@@ -14,11 +14,13 @@ permissions:
 
 jobs:
   ci:
-    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@main
+    # Coordinated change with alinha#353 (core assistant events): back to main, in uses: too, once it merges.
+    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@feat/350-assistant-history
     with:
       plugin-path: plugins/feature/notifications
       gradle-project: notifications
       npm-package: "@alinha/plugin-notifications"
+      main-ref: feat/350-assistant-history
     secrets:
       ALINHA_READ_TOKEN: ${{ secrets.ALINHA_READ_TOKEN }}   # private repos only
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
