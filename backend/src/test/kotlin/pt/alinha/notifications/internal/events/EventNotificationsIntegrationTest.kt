@@ -20,7 +20,11 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import pt.alinha.assessment.events.AssessmentSubmitted
+import pt.alinha.core.aigateway.ConversationConsultantReplied
+import pt.alinha.core.aigateway.ConversationHandedBack
+import pt.alinha.core.aigateway.ConversationHandedOff
 import pt.alinha.core.aigateway.ConversationReviewed
+import pt.alinha.core.aigateway.HandoffReason
 import pt.alinha.core.aigateway.ConversationSubmittedForReview
 import pt.alinha.core.audit.internal.AuditActor
 import pt.alinha.core.audit.internal.JpaAuditTrail
@@ -317,6 +321,102 @@ class EventNotificationsIntegrationTest {
             assertThat(inbox("gone")).isEmpty()
             assertThat(inbox("rui")).isEmpty()
             assertThat(inbox("ana")).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a handed-off conversation tells the consultants, with a link that opens it, and no conversation text`() {
+        val conversation = UUID.randomUUID()
+
+        publish(ConversationHandedOff(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui", HandoffReason.REQUESTED))
+
+        val email = awaitDelivery(consultantEmail, "conversation-handed-off")
+        assertThat(email.subject).isEqualTo("Um cliente pediu ajuda no assistente")
+        val notice = awaitNotice(consultant)
+        assertThat(notice.title).isEqualTo("Um cliente pediu ajuda no assistente")
+        assertThat(notice.body).isEqualTo("Abra a conversa para responder ao cliente.")
+        assertThat(notice.link).isEqualTo("/portfolio/${tenant.value}?chat=$conversation")
+        assertThat(notice.kind).isEqualTo("assistant")
+        assertThat(deliveries().map { it.recipient }).containsExactly(consultantEmail)
+        assertThat(inbox("rui")).isEmpty()
+    }
+
+    @Test
+    fun `a handed-off conversation never tells its owner, even when the owner is a consultant`() {
+        val other = "joana-${UUID.randomUUID()}"
+        consultants.byTenant[tenant.value] = mapOf(consultant to consultantEmail, other to "joana@alinha.test")
+
+        publish(ConversationHandedOff(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), consultant, HandoffReason.REQUESTED))
+
+        awaitNotice(other)
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(inbox(consultant)).isEmpty()
+            assertThat(deliveries().map { it.recipient }).containsExactly("joana@alinha.test")
+        }
+    }
+
+    @Test
+    fun `a consultant's reply tells the conversation's owner only, linking to the chat in the client area`() {
+        val conversation = UUID.randomUUID()
+
+        publish(ConversationConsultantReplied(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui"))
+
+        val email = awaitDelivery(analystEmail, "conversation-replied")
+        assertThat(email.subject).isEqualTo("A equipa respondeu no assistente")
+        val notice = awaitNotice("rui")
+        assertThat(notice.title).isEqualTo("A equipa respondeu no assistente")
+        assertThat(notice.body).isEqualTo("Abra a conversa para ler a mensagem.")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}?chat=$conversation")
+        assertThat(notice.kind).isEqualTo("assistant")
+        assertThat(deliveries().map { it.recipient }).containsExactly(analystEmail)
+        assertThat(inbox("ana")).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+    }
+
+    @Test
+    fun `handoff events delivered twice send one e-mail and one notice each`() {
+        val conversation = UUID.randomUUID()
+        val handedOff = ConversationHandedOff(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui", HandoffReason.REQUESTED)
+        val replied = ConversationConsultantReplied(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui")
+
+        publish(handedOff)
+        publish(replied)
+        awaitNotice(consultant)
+        awaitNotice("rui")
+        publish(handedOff)
+        publish(replied)
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).hasSize(2)
+            assertThat(inbox(consultant)).hasSize(1)
+            assertThat(inbox("rui")).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `a conversation handed back tells nobody`() {
+        val handedBack = ConversationHandedBack(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui")
+        val marker = ConversationReviewed(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "rui")
+
+        publish(handedBack)
+        publish(marker)
+
+        // Only the marker's own notice exists: events are handled in order of arrival, and the hand-back adds none.
+        awaitNotice("rui")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).hasSize(1)
+            assertThat(inbox("rui")).hasSize(1)
+            assertThat(inbox(consultant)).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a reply for someone no longer in the organization tells nobody`() {
+        publish(ConversationConsultantReplied(tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "gone"))
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries()).isEmpty()
+            assertThat(inbox("gone")).isEmpty()
         }
     }
 

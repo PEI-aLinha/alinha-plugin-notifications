@@ -14,6 +14,8 @@ consumes:         # events it consumes: e-mails and in-app notices (alinha#217, 
   - RoadmapValidated
   - ConversationSubmittedForReview   # assistant replies awaiting a consultant (alinha#350)
   - ConversationReviewed
+  - ConversationHandedOff            # a client asked a consultant for help in the assistant (alinha#379, ADR 0018)
+  - ConversationConsultantReplied    # a consultant wrote in a handed-off conversation (ConversationHandedBack: no notice)
 permissions:      # RBAC resources; role mapping lives in NotificationsPlugin.kt
   - notification:read       # responsible, analyst, consultant: their own notices (notifications#4)
   - notification:edit       # responsible, analyst, consultant: mark their own notices as read

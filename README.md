@@ -48,6 +48,19 @@ The assignee of an open task gets an e-mail and a notice in the bell when its de
 Task deadlines come from organization's `TaskAssigned` and `TaskCompleted` (table `task_deadline`); each task is
 checked again through `TaskApi` before its reminder goes. Roadmap actions have no due dates yet.
 
+## Assistant notices (alinha#379, ADR 0018)
+
+Notices of kind `assistant` (e-mail and bell, `EventNotifications`), with ids in the link and never a message:
+
+| Event | Who is told | Link |
+|---|---|---|
+| `ConversationSubmittedForReview` | the organization's consultants (not the owner) | `/portfolio/<org>?chat=<id>` |
+| `ConversationReviewed` | the conversation's owner | `/org/<org>?chat=<id>` |
+| `ConversationHandedOff` | the organization's consultants (not the owner) | `/portfolio/<org>?chat=<id>` |
+| `ConversationConsultantReplied` | the conversation's owner | `/org/<org>?chat=<id>` |
+
+`ConversationHandedBack` sends no notice: the owner already sees it in the chat.
+
 ## Rules
 
 - Code, comments and commits in English; user-visible UI text in Portuguese.

@@ -18,7 +18,8 @@ class NotificationsPlugin : AlinhaPlugin {
         // deadlines for the reminders (notifications#5): TaskDeadlines.
         consumes = setOf(
             "ConsultantAssigned", "AssessmentSubmitted", "TaskAssigned", "TaskCompleted", "RoadmapValidated",
-            "ConversationSubmittedForReview", "ConversationReviewed",
+            "ConversationSubmittedForReview", "ConversationReviewed", "ConversationHandedOff",
+            "ConversationConsultantReplied",
         ),
         permissions = setOf(READ, EDIT),
         // Everyone with an organization reads only their own notices: the queries filter by the caller, not the role.
