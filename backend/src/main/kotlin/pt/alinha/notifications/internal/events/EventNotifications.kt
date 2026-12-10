@@ -17,12 +17,15 @@ import pt.alinha.core.tenant.ConsultantContacts
 import pt.alinha.core.tenant.TenantContext
 import pt.alinha.core.tenant.TenantMembership
 import pt.alinha.notifications.internal.AsyncConfig
+import pt.alinha.notifications.internal.inapp.InAppNotifications
 import pt.alinha.notifications.internal.inapp.NotificationKind
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.events.ConsultantAssigned
 import pt.alinha.organization.events.TaskAssigned
 import pt.alinha.pluginapi.DomainEvent
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -45,6 +48,7 @@ class EventNotifications(
     private val tenants: TenantContext,
     private val tx: TransactionTemplate,
     private val notices: Notices,
+    private val inApp: InAppNotifications,
     private val consultants: ConsultantContacts,
     private val members: TenantMembership,
     private val directory: UserDirectory,
@@ -207,18 +211,24 @@ class EventNotifications(
         }
     }
 
-    /** The conversation's owner, and nobody else, learns that the team wrote in the chat. No message text is read. */
+    /**
+     * The conversation's owner, and nobody else, learns that the team wrote in the chat. No message text is read.
+     * The core publishes one event per message, so while the owner has not read the notice of an earlier one (for
+     * at most [REPLY_QUIET_PERIOD]) the next ones send nothing.
+     */
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
     fun on(event: ConversationConsultantReplied) = handle(
         event,
-        key = "ConversationConsultantReplied:${event.conversationId}:${event.occurredAt}",
+        key = "${replyKeyPrefix(event.conversationId)}${event.occurredAt}",
         lookup = { members.members().firstOrNull { it.subject == event.ownerSub }?.let { Person(it.subject, it.email) } },
     ) { owner ->
         if (owner == null) {
             log.warn("Conversation {} answered by a consultant, but its owner is no longer a member: nobody told", event.conversationId)
             return@handle
         }
+        val quietSince = Instant.now() - REPLY_QUIET_PERIOD
+        if (inApp.hasUnread(owner.subject, replyKeyPrefix(event.conversationId), quietSince)) return@handle
         tell(
             owner, NotificationKind.ASSISTANT, CONVERSATION_REPLIED, params(organizationName()),
             body = CONVERSATION_REPLIED_BODY,
@@ -259,6 +269,8 @@ class EventNotifications(
 
     private fun deadline(due: LocalDate?) = due?.let { "Prazo: ${it.format(DAY)}" } ?: "Sem prazo definido"
 
+    private fun replyKeyPrefix(conversation: UUID) = "ConversationConsultantReplied:$conversation:"
+
     /** Opens the shell's assistant on that conversation, on any page of the area. */
     private fun chat(conversation: UUID) = "?chat=$conversation"
 
@@ -282,6 +294,8 @@ class EventNotifications(
         const val CONVERSATION_REVIEWED_BODY = "A resposta do assistente foi revista. Já a pode ver."
         /** Only before the organization registers its profile, which comes before both events. */
         const val UNNAMED_ORGANIZATION = "Organização sem nome"
+        /** How long an unread reply notice stands in for the following replies of the same conversation. */
+        val REPLY_QUIET_PERIOD: Duration = Duration.ofHours(1)
         const val UNNAMED_TASK = "Nova tarefa"
         const val CONSULTANCY_TEAM = "A equipa de consultoria"
         const val ROADMAP_VALIDATED_BODY = "O plano de ação foi validado. Já pode ver os riscos da empresa."

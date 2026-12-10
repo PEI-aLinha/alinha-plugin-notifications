@@ -60,6 +60,8 @@ Notices of kind `assistant` (e-mail and bell, `EventNotifications`), with ids in
 | `ConversationConsultantReplied` | the conversation's owner | `/org/<org>?chat=<id>` |
 
 `ConversationHandedBack` sends no notice: the owner already sees it in the chat.
+A consultant's further replies send nothing while the owner has an unread reply notice of that conversation, less
+than one hour old.
 
 ## Rules
 

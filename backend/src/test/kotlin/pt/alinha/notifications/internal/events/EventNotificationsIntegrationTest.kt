@@ -110,6 +110,8 @@ class EventNotificationsIntegrationTest {
         organizations.names[tenant.value] = "Metalúrgica Exemplo"
     }
 
+    @Autowired private lateinit var inApp: InAppNotifications
+
     private fun publish(event: Any) = tx.executeWithoutResult { events.publishEvent(event) }
 
     private fun deliveries(): List<EmailDelivery> = tenants.runAs(tenant) { tx.execute { deliveries.findAll() }!! }
@@ -371,6 +373,26 @@ class EventNotificationsIntegrationTest {
         assertThat(deliveries().map { it.recipient }).containsExactly(analystEmail)
         assertThat(inbox("ana")).isEmpty()
         assertThat(inbox(consultant)).isEmpty()
+    }
+
+    @Test
+    fun `further replies send nothing while the owner has not read the first, and notify again once read`() {
+        val conversation = UUID.randomUUID()
+        fun reply() = ConversationConsultantReplied(tenant, UUID.randomUUID(), Instant.now(), conversation, "rui")
+
+        publish(reply())
+        val first = awaitNotice("rui")
+        val second = reply()
+        publish(second)
+        await().atMost(Duration.ofSeconds(10)).until { handled("ConversationConsultantReplied:$conversation:${second.occurredAt}") }
+        assertThat(inbox("rui")).hasSize(1)
+        assertThat(deliveries()).hasSize(1)
+
+        tenants.runAs(tenant) { inApp.markRead("rui", first.id) }
+        publish(reply())
+
+        await().atMost(Duration.ofSeconds(10)).until { inbox("rui").size == 2 }
+        assertThat(deliveries()).hasSize(2)
     }
 
     @Test
