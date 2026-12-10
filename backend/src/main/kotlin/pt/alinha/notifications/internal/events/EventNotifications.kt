@@ -7,6 +7,8 @@ import org.springframework.transaction.event.TransactionalEventListener
 import org.springframework.transaction.support.TransactionTemplate
 import pt.alinha.assessment.events.AssessmentSubmitted
 import pt.alinha.assessment.events.RoadmapValidated
+import pt.alinha.core.aigateway.ConversationConsultantReplied
+import pt.alinha.core.aigateway.ConversationHandedOff
 import pt.alinha.core.aigateway.ConversationReviewed
 import pt.alinha.core.aigateway.ConversationSubmittedForReview
 import pt.alinha.core.identity.DisplayNameKind
@@ -15,12 +17,15 @@ import pt.alinha.core.tenant.ConsultantContacts
 import pt.alinha.core.tenant.TenantContext
 import pt.alinha.core.tenant.TenantMembership
 import pt.alinha.notifications.internal.AsyncConfig
+import pt.alinha.notifications.internal.inapp.InAppNotifications
 import pt.alinha.notifications.internal.inapp.NotificationKind
 import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.events.ConsultantAssigned
 import pt.alinha.organization.events.TaskAssigned
 import pt.alinha.pluginapi.DomainEvent
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -43,6 +48,7 @@ class EventNotifications(
     private val tenants: TenantContext,
     private val tx: TransactionTemplate,
     private val notices: Notices,
+    private val inApp: InAppNotifications,
     private val consultants: ConsultantContacts,
     private val members: TenantMembership,
     private val directory: UserDirectory,
@@ -180,6 +186,58 @@ class EventNotifications(
     }
 
     /**
+     * The organization's consultants learn that a client asked for help in the assistant (alinha#379, ADR 0018). Never
+     * the owner (a consultant who asks does not tell themselves). The event's reason and the conversation are not
+     * read: the notice carries ids in its link only. A consultant's later reply or hand-back needs no notice here:
+     * [ConversationHandedBack] is deliberately not consumed, since the owner already sees it in the chat.
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: ConversationHandedOff) = handle(
+        event,
+        key = "ConversationHandedOff:${event.conversationId}:${event.occurredAt}",
+        lookup = {
+            consultants.consultantEmails().filterKeys { it != event.ownerSub }.map { (subject, email) -> Person(subject, email) }
+        },
+    ) { recipients ->
+        if (recipients.isEmpty()) log.warn("Conversation {} asked for help, but its organization has no consultant", event.conversationId)
+        val organization = organizationName()
+        recipients.forEach {
+            tell(
+                it, NotificationKind.ASSISTANT, CONVERSATION_HANDED_OFF, params(organization),
+                body = CONVERSATION_HANDED_OFF_BODY,
+                link = notices.portfolioLink(event.tenantId) + chat(event.conversationId),
+            )
+        }
+    }
+
+    /**
+     * The conversation's owner, and nobody else, learns that the team wrote in the chat. No message text is read.
+     * The core publishes one event per message, so while the owner has not read the notice of an earlier one (for
+     * at most [REPLY_QUIET_PERIOD]) the next ones send nothing. Best-effort: two replies handled at the same
+     * moment may both send, which is accepted (a lock is not worth it for one extra e-mail).
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: ConversationConsultantReplied) = handle(
+        event,
+        key = "${replyKeyPrefix(event.conversationId)}${event.occurredAt}",
+        lookup = { members.members().firstOrNull { it.subject == event.ownerSub }?.let { Person(it.subject, it.email) } },
+    ) { owner ->
+        if (owner == null) {
+            log.warn("Conversation {} answered by a consultant, but its owner is no longer a member: nobody told", event.conversationId)
+            return@handle
+        }
+        val quietSince = Instant.now() - REPLY_QUIET_PERIOD
+        if (inApp.hasUnread(owner.subject, replyKeyPrefix(event.conversationId), quietSince)) return@handle
+        tell(
+            owner, NotificationKind.ASSISTANT, CONVERSATION_REPLIED, params(organizationName()),
+            body = CONVERSATION_REPLIED_BODY,
+            link = notices.clientLink(event.tenantId) + chat(event.conversationId),
+        )
+    }
+
+    /**
      * Takes [event] once: [lookup] runs outside any transaction (it may call the identity provider), then [deliver]
      * runs in the transaction that records the event, so its e-mails and notices exist only if it is recorded.
      */
@@ -212,6 +270,8 @@ class EventNotifications(
 
     private fun deadline(due: LocalDate?) = due?.let { "Prazo: ${it.format(DAY)}" } ?: "Sem prazo definido"
 
+    private fun replyKeyPrefix(conversation: UUID) = "ConversationConsultantReplied:$conversation:"
+
     /** Opens the shell's assistant on that conversation, on any page of the area. */
     private fun chat(conversation: UUID) = "?chat=$conversation"
 
@@ -227,10 +287,16 @@ class EventNotifications(
         const val TASK_ASSIGNED = "task-assigned"
         const val CONVERSATION_SUBMITTED = "conversation-submitted"
         const val CONVERSATION_REVIEWED = "conversation-reviewed"
+        const val CONVERSATION_HANDED_OFF = "conversation-handed-off"
+        const val CONVERSATION_REPLIED = "conversation-replied"
+        const val CONVERSATION_HANDED_OFF_BODY = "Abra a conversa para responder ao cliente."
+        const val CONVERSATION_REPLIED_BODY = "Abra a conversa para ler a mensagem."
         const val CONVERSATION_SUBMITTED_BODY = "Um pedido ao assistente de IA aguarda a sua revisão antes de chegar ao cliente."
         const val CONVERSATION_REVIEWED_BODY = "A resposta do assistente foi revista. Já a pode ver."
         /** Only before the organization registers its profile, which comes before both events. */
         const val UNNAMED_ORGANIZATION = "Organização sem nome"
+        /** How long an unread reply notice stands in for the following replies of the same conversation. */
+        val REPLY_QUIET_PERIOD: Duration = Duration.ofHours(1)
         const val UNNAMED_TASK = "Nova tarefa"
         const val CONSULTANCY_TEAM = "A equipa de consultoria"
         const val ROADMAP_VALIDATED_BODY = "O plano de ação foi validado. Já pode ver os riscos da empresa."

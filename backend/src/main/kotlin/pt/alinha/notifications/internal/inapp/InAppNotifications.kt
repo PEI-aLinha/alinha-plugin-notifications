@@ -57,6 +57,11 @@ class InAppNotifications(
         audit.record("notification.create", "notification", saved.id.toString(), mapOf("kind" to saved.kind))
     }
 
+    /** Whether [recipient] has an unread notice, newer than [after], whose event key starts with [eventKeyPrefix]. */
+    @Transactional(readOnly = true)
+    fun hasUnread(recipient: String, eventKeyPrefix: String, after: Instant): Boolean =
+        notifications.existsByRecipientAndEventKeyStartingWithAndReadAtIsNullAndCreatedAtAfter(recipient, eventKeyPrefix, after)
+
     @Transactional(readOnly = true)
     fun page(recipient: String, page: Int, size: Int): Page<Notification> =
         notifications.findByRecipientOrderByCreatedAtDescIdDesc(recipient, PageRequest.of(page, size))

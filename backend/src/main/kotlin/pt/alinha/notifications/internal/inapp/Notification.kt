@@ -60,6 +60,12 @@ interface NotificationRepository : Repository<Notification, UUID> {
         @Param("now") now: Instant,
     ): Int
 
+    fun existsByRecipientAndEventKeyStartingWithAndReadAtIsNullAndCreatedAtAfter(
+        recipient: String,
+        eventKeyPrefix: String,
+        after: Instant,
+    ): Boolean
+
     fun existsByIdAndRecipient(id: UUID, recipient: String): Boolean
 
     /** Only the recipient's unread notices in [tenant]: a consultant's other clients keep theirs. */
