@@ -47,8 +47,11 @@ class OutboxEmailService(
         // Store the normalised address, so "Ana <a@b.pt>" becomes "a@b.pt". The message omits it: personal data.
         val address = runCatching { InternetAddress(to, true).address }.getOrNull()
         require(address != null) { "Invalid email address" }
-        val email = templates.render(template, params + secrets.mapValues { EmailSecrets.placeholder(it.key) })
-        require(!email.subject.contains("{{secret:")) { "A secret cannot go in an email subject" }
+        // Plain values may be user text: defuse anything that looks like a placeholder, so a stored "{{secret:" only comes from a real secret.
+        val plain = params.mapValues { it.value.replace("{{secret:", "{\u200B{secret:") }
+        val placeholders = secrets.keys.map(EmailSecrets::placeholder)
+        val email = templates.render(template, plain + secrets.keys.associateWith(EmailSecrets::placeholder))
+        require(placeholders.none { email.subject.contains(it) }) { "A secret cannot go in an email subject" }
         val delivery = deliveries.save(EmailDelivery(recipient = address, template = template, subject = email.subject, html = email.html))
         if (secrets.isNotEmpty()) this.secrets.hold(delivery.id, secrets)
         audit.record("email.queue", "email", delivery.id.toString(), mapOf("template" to template))

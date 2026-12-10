@@ -233,6 +233,23 @@ class EmailOutboxIntegrationTest {
             asTenant { outbox.sendWithSecrets("s@example.pt", "test-greeting", mapOf("organization" to "Acme"), mapOf("name" to "x")) }
         }
     }
+
+    @Test
+    fun `a plain param that looks like a placeholder is still sent as plain text`() {
+        val to = "plain-${UUID.randomUUID()}@example.pt"
+        asTenant { emails.send(to, "test-greeting", mapOf("name" to "Ana {{secret:x}}", "organization" to "Acme {{secret:x}}")) }
+        awaitStatus(to, EmailStatus.SENT)
+        assertTrue(mailer.sent.any { it.allRecipients.map(Address::toString) == listOf(to) })
+    }
+
+    @Test
+    fun `a plain param named like a secret placeholder is not replaced by the secret`() {
+        val to = "plain2-${UUID.randomUUID()}@example.pt"
+        asTenant { outbox.sendWithSecrets(to, "test-secret-link", mapOf("name" to "{{secret:link}}"), mapOf("link" to link)) }
+        awaitStatus(to, EmailStatus.SENT)
+        val html = mailer.sent.single { it.allRecipients.map(Address::toString) == listOf(to) }.content.toString()
+        assertEquals(1, Regex(Regex.escape(link.substringAfter('#'))).findAll(html).count())
+    }
 }
 
 /** Captures messages instead of talking SMTP; [REJECTED] recipients fail like a down server, [BROKEN] ones with a non-mail error. */
