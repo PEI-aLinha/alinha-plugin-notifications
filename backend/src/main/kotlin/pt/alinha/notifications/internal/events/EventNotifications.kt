@@ -214,7 +214,8 @@ class EventNotifications(
     /**
      * The conversation's owner, and nobody else, learns that the team wrote in the chat. No message text is read.
      * The core publishes one event per message, so while the owner has not read the notice of an earlier one (for
-     * at most [REPLY_QUIET_PERIOD]) the next ones send nothing.
+     * at most [REPLY_QUIET_PERIOD]) the next ones send nothing. Best-effort: two replies handled at the same
+     * moment may both send, which is accepted (a lock is not worth it for one extra e-mail).
      */
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
