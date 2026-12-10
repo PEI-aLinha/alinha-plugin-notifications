@@ -30,16 +30,27 @@ class OutboxEmailService(
     private val events: ApplicationEventPublisher,
     private val tenants: TenantContext,
     private val correlation: CorrelationContext,
+    private val secrets: EmailSecrets,
 ) : EmailService {
 
     // Rendered now, in the caller's thread, so a bad template or a missing param fails the caller's change.
     @Transactional(propagation = Propagation.MANDATORY)
-    override fun send(to: String, template: String, params: Map<String, String>) {
+    override fun send(to: String, template: String, params: Map<String, String>) = sendWithSecrets(to, template, params, emptyMap())
+
+    /**
+     * Like [send], but [secretParams] never reach the row: it stores [EmailSecrets.placeholder]s and the values
+     * are held in memory until [EmailSender] substitutes them in the outgoing message. Internal: not in the api.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun sendWithSecrets(to: String, template: String, params: Map<String, String>, secrets: Map<String, String>) {
+        require(secrets.keys.none { it in params }) { "A param cannot be both plain and secret" }
         // Store the normalised address, so "Ana <a@b.pt>" becomes "a@b.pt". The message omits it: personal data.
         val address = runCatching { InternetAddress(to, true).address }.getOrNull()
         require(address != null) { "Invalid email address" }
-        val email = templates.render(template, params)
+        val email = templates.render(template, params + secrets.mapValues { EmailSecrets.placeholder(it.key) })
+        require(!email.subject.contains("{{secret:")) { "A secret cannot go in an email subject" }
         val delivery = deliveries.save(EmailDelivery(recipient = address, template = template, subject = email.subject, html = email.html))
+        if (secrets.isNotEmpty()) this.secrets.hold(delivery.id, secrets)
         audit.record("email.queue", "email", delivery.id.toString(), mapOf("template" to template))
         events.publishEvent(EmailQueued(tenants.current(), correlation.current(), delivery.id))
     }

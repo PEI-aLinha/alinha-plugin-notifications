@@ -65,6 +65,10 @@ class EmailOutboxIntegrationTest {
     @Autowired private lateinit var jdbc: JdbcTemplate
     @Autowired private lateinit var mailer: FakeMailSender
     @Autowired private lateinit var events: ApplicationEventPublisher
+    @Autowired private lateinit var outbox: OutboxEmailService
+    @Autowired private lateinit var secrets: EmailSecrets
+
+    private val link = "https://alinha.test/onboarding/invitation#${UUID.randomUUID()}"
 
     private val tenant = TenantId(UUID.randomUUID())
     private val params = mapOf("name" to "Ana", "organization" to "Acme")
@@ -173,6 +177,62 @@ class EmailOutboxIntegrationTest {
             tenants.runAs(tenant) { emails.send("x@example.pt", "test-greeting", params) }
         }
     }
+
+    @Test
+    fun `a secret param is sent but never stored in the outbox row`() {
+        val to = "secret-${UUID.randomUUID()}@example.pt"
+        asTenant {
+            outbox.sendWithSecrets(to, "test-secret-link", mapOf("name" to "Ana"), mapOf("link" to link))
+            val pending = deliveries.findAll().single { it.recipient == to }
+            assertTrue(pending.html!!.contains("{{secret:link}}"))
+        }
+        awaitStatus(to, EmailStatus.SENT)
+        val html = mailer.sent.single { it.allRecipients.map(Address::toString) == listOf(to) }.content.toString()
+        assertTrue(html.contains("""href="$link""""))
+        val row = jdbc.queryForMap("select * from notifications.email_delivery where recipient = ?", to).values.joinToString()
+        assertFalse(row.contains(link.substringAfter('#')))
+    }
+
+    @Test
+    fun `a failed send with a secret stays FAILED and keeps no secret`() {
+        val to = "${FakeMailSender.REJECTED}-${UUID.randomUUID()}@example.pt"
+        asTenant { outbox.sendWithSecrets(to, "test-secret-link", mapOf("name" to "Ana"), mapOf("link" to link)) }
+        val delivery = awaitStatus(to, EmailStatus.FAILED)
+        assertEquals(null, delivery.html)
+        val row = jdbc.queryForMap("select * from notifications.email_delivery where id = ?", delivery.id).values.joinToString()
+        assertFalse(row.contains(link.substringAfter('#')))
+    }
+
+    @Test
+    fun `an email whose secret is gone is not sent with the placeholder`() {
+        val to = "lost-${UUID.randomUUID()}@example.pt"
+        asTenant {
+            outbox.sendWithSecrets(to, "test-secret-link", mapOf("name" to "Ana"), mapOf("link" to link))
+            deliveries.findAll().single { it.recipient == to }.id.also { secrets.take(it) } // as after a restart
+        }
+        assertEquals("Secret no longer available", awaitStatus(to, EmailStatus.FAILED).error)
+        assertTrue(mailer.sent.none { it.allRecipients.map(Address::toString) == listOf(to) })
+    }
+
+    @Test
+    fun `a rolled back queue forgets its secret`() {
+        val before = secrets.held()
+        assertThrows<IllegalStateException> {
+            asTenant {
+                outbox.sendWithSecrets("rb-${UUID.randomUUID()}@example.pt", "test-secret-link", mapOf("name" to "Ana"), mapOf("link" to link))
+                error("caller fails")
+            }
+        }
+        assertEquals(before, secrets.held())
+    }
+
+    @Test
+    fun `a secret cannot go in the subject`() {
+        // template "test-greeting" uses {{name}} in its subject
+        assertThrows<IllegalArgumentException> {
+            asTenant { outbox.sendWithSecrets("s@example.pt", "test-greeting", mapOf("organization" to "Acme"), mapOf("name" to "x")) }
+        }
+    }
 }
 
 /** Captures messages instead of talking SMTP; [REJECTED] recipients fail like a down server, [BROKEN] ones with a non-mail error. */
@@ -202,6 +262,6 @@ class FakeMailSender : JavaMailSenderImpl() {
 @Import(
     JwtTenantContext::class, HibernateTenantResolver::class, ScopedCorrelationContext::class,
     AuditActor::class, JpaAuditTrail::class,
-    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, FakeMailSender::class,
+    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, EmailSecrets::class, FakeMailSender::class,
 )
 class EmailTestApplication

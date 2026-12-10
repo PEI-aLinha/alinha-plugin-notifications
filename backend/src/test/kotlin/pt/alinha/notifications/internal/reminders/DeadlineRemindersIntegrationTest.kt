@@ -31,6 +31,7 @@ import pt.alinha.core.tenant.internal.TenantJobRunner
 import pt.alinha.notifications.internal.AsyncConfig
 import pt.alinha.notifications.internal.EmailDelivery
 import pt.alinha.notifications.internal.EmailDeliveryRepository
+import pt.alinha.notifications.internal.EmailSecrets
 import pt.alinha.notifications.internal.EmailSender
 import pt.alinha.notifications.internal.EmailTemplates
 import pt.alinha.notifications.internal.FakeMailSender
@@ -420,7 +421,7 @@ class DeadlineRemindersIntegrationTest {
 @Import(
     JwtTenantContext::class, HibernateTenantResolver::class, ScopedCorrelationContext::class, TenantJobRunner::class,
     AuditActor::class, JpaAuditTrail::class,
-    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, FakeMailSender::class,
+    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, EmailSecrets::class, FakeMailSender::class,
     Notices::class, InAppNotifications::class, TaskDeadlines::class, DeadlineReminders::class,
 )
 class DeadlineRemindersTestApplication {
