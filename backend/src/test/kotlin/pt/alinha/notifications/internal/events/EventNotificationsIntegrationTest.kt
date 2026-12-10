@@ -157,6 +157,27 @@ class EventNotificationsIntegrationTest {
     }
 
     @Test
+    fun `a consultant assignment e-mails that consultant only, not the organization's other consultants`() {
+        // Arrange
+        val colleague = "joana-${UUID.randomUUID()}"
+        val colleagueEmail = "joana-${UUID.randomUUID()}@alinha.test"
+        consultants.byTenant[tenant.value] = mapOf(consultant to consultantEmail, colleague to colleagueEmail)
+
+        // Act
+        publish(consultantAssigned())
+
+        // Assert
+        val toConsultant = awaitDelivery(consultantEmail, "consultant-assigned")
+        assertThat(toConsultant.subject).isEqualTo("Nova organização atribuída: Metalúrgica Exemplo")
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries().filter { it.template == "consultant-assigned" }.map { it.recipient }).containsExactly(consultantEmail)
+            assertThat(deliveries().none { it.recipient == colleagueEmail || it.recipient == analystEmail }).isTrue()
+            assertThat(inbox(colleague)).isEmpty()
+        }
+    }
+
+    @Test
     fun `the same assignment delivered twice sends each e-mail once`() {
         val event = consultantAssigned()
 
