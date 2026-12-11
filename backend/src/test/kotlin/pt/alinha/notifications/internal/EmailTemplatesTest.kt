@@ -64,4 +64,22 @@ class EmailTemplatesTest {
         val html = templates.render("test-greeting", params + ("name" to "{{content}}")).html
         assertTrue(html.contains("<title>Olá {{content}}</title>"))
     }
+
+    @Test
+    fun `the analyst invitation renders with the organization, the link and the expiry`() {
+        val email = templates.render(
+            "analyst-invitation",
+            mapOf("organization" to "Metalúrgica Exemplo", "link" to "https://alinha.test/onboarding/invitation#abc", "expires" to "17/12/2026"),
+        )
+        assertEquals("Convite para a equipa de Metalúrgica Exemplo na aLinha", email.subject)
+        assertTrue(email.html.contains("""href="https://alinha.test/onboarding/invitation#abc""""))
+        assertTrue(email.html.contains("válido até 17/12/2026"))
+    }
+
+    @Test
+    fun `the layout footer does not claim the reader has an account`() {
+        val html = templates.render("test-greeting", params).html
+        assertFalse(html.contains("tem uma conta na aLinha"))
+        assertTrue(html.contains("Esta é uma mensagem automática da aLinha: por favor, não responda."))
+    }
 }
