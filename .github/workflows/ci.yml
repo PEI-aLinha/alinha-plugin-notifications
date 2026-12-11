@@ -14,13 +14,11 @@ permissions:
 
 jobs:
   ci:
-    # Coordinated change with alinha#379 (assistant handoff events): back to main, in uses: too, once it merges.
-    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@feat/assistant-agent
+    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@main
     with:
       plugin-path: plugins/feature/notifications
       gradle-project: notifications
       npm-package: "@alinha/plugin-notifications"
-      main-ref: feat/assistant-agent
     secrets:
       ALINHA_READ_TOKEN: ${{ secrets.ALINHA_READ_TOKEN }}   # private repos only
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
