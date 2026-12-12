@@ -35,6 +35,7 @@ import pt.alinha.core.tenant.internal.ScopedCorrelationContext
 import pt.alinha.notifications.internal.AsyncConfig
 import pt.alinha.notifications.internal.EmailDelivery
 import pt.alinha.notifications.internal.EmailDeliveryRepository
+import pt.alinha.notifications.internal.EmailSecrets
 import pt.alinha.notifications.internal.EmailSender
 import pt.alinha.notifications.internal.EmailTemplates
 import pt.alinha.notifications.internal.FakeMailSender
@@ -153,6 +154,27 @@ class EventNotificationsIntegrationTest {
         val toOfficer = awaitDelivery(officerEmail, "consultant-assigned-officer")
         assertThat(toOfficer.subject).isEqualTo("A sua organização já tem acompanhamento de consultoria")
         assertThat(deliveries().none { it.recipient == analystEmail }).isTrue()
+    }
+
+    @Test
+    fun `a consultant assignment e-mails that consultant only, not the organization's other consultants`() {
+        // Arrange
+        val colleague = "joana-${UUID.randomUUID()}"
+        val colleagueEmail = "joana-${UUID.randomUUID()}@alinha.test"
+        consultants.byTenant[tenant.value] = mapOf(consultant to consultantEmail, colleague to colleagueEmail)
+
+        // Act
+        publish(consultantAssigned())
+
+        // Assert
+        val toConsultant = awaitDelivery(consultantEmail, "consultant-assigned")
+        assertThat(toConsultant.subject).isEqualTo("Nova organização atribuída: Metalúrgica Exemplo")
+        awaitDelivery(officerEmail, "consultant-assigned-officer")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(deliveries().filter { it.template == "consultant-assigned" }.map { it.recipient }).containsExactly(consultantEmail)
+            assertThat(deliveries().none { it.recipient == colleagueEmail || it.recipient == analystEmail }).isTrue()
+            assertThat(inbox(colleague)).isEmpty()
+        }
     }
 
     @Test
@@ -686,7 +708,7 @@ class EventNotificationsIntegrationTest {
 @Import(
     JwtTenantContext::class, HibernateTenantResolver::class, ScopedCorrelationContext::class,
     AuditActor::class, JpaAuditTrail::class,
-    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, FakeMailSender::class,
+    AsyncConfig::class, EmailTemplates::class, OutboxEmailService::class, EmailSender::class, EmailSecrets::class, FakeMailSender::class,
     Notices::class, EventNotifications::class, InAppNotifications::class,
 )
 class EventNotificationsTestApplication {
