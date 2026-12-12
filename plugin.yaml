@@ -19,6 +19,7 @@ consumes:         # events it consumes: e-mails and in-app notices (alinha#217, 
   - ConversationReviewed
   - ConversationHandedOff            # a client asked a consultant for help in the assistant (alinha#379, ADR 0018)
   - ConversationConsultantReplied    # a consultant wrote in a handed-off conversation (ConversationHandedBack: no notice)
+# uses organization api: InvitationMailer   # implements it: e-mails the analyst invitation link (FR05, ADR 0007)
 permissions:      # RBAC resources; role mapping lives in NotificationsPlugin.kt
   - notification:read       # responsible, analyst, consultant: their own notices (notifications#4)
   - notification:edit       # responsible, analyst, consultant: mark their own notices as read

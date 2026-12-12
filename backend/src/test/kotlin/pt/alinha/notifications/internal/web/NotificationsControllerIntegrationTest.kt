@@ -37,7 +37,11 @@ import pt.alinha.core.tenant.internal.JwtTenantContext
 import pt.alinha.core.tenant.internal.ScopedCorrelationContext
 import pt.alinha.core.tenant.internal.TenantResolutionInterceptor
 import pt.alinha.core.tenant.internal.TenantWebConfig
+import pt.alinha.core.access.Permissions
+import pt.alinha.core.aigateway.AssistantCaller
+import pt.alinha.core.aigateway.AssistantTool
 import pt.alinha.notifications.NotificationsPlugin
+import pt.alinha.notifications.internal.assistant.ListMyNotificationsTool
 import pt.alinha.notifications.internal.inapp.InAppNotifications
 import pt.alinha.notifications.internal.inapp.NewNotification
 import pt.alinha.notifications.internal.inapp.NotificationKind
@@ -80,6 +84,7 @@ class NotificationsControllerIntegrationTest {
     @Autowired private lateinit var inApp: InAppNotifications
     @Autowired private lateinit var repository: NotificationRepository
     @Autowired private lateinit var jdbc: JdbcTemplate
+    @Autowired private lateinit var tool: ListMyNotificationsTool
 
     private val tenant = TenantId(UUID.randomUUID())
     private val rui = "rui-" + UUID.randomUUID()
@@ -258,6 +263,71 @@ class NotificationsControllerIntegrationTest {
         mvc.get(NOTIFICATIONS) { header("Authorization", "Bearer registrant.${UUID.randomUUID()}") }
             .andExpect { status { isForbidden() } }
     }
+
+    private fun caller(sub: String?, tenantId: TenantId = tenant, vararg granted: String) =
+        AssistantCaller(
+            tenantId,
+            object : Permissions {
+                override fun has(resource: String, action: String) = "$resource:$action" in granted
+            },
+            sub,
+        )
+
+    private fun listed(sub: String?, args: Map<String, Any?> = emptyMap(), requestTenant: TenantId = tenant, callerTenant: TenantId = tenant,
+                       granted: Array<String> = arrayOf("notification:read")) =
+        asTenant(requestTenant) { java.util.Optional.ofNullable((tool as AssistantTool).call(caller(sub, callerTenant, *granted), args)?.facts) }.orElse(null)
+
+    private fun List<pt.alinha.core.aigateway.AssistantFact>?.text() = orEmpty().joinToString("\n") { "${it.label}: ${it.value}" }
+
+    @Test
+    fun `list_my_notifications gives only the caller's own notices, unread first, by kind and date and never title, body or link`() {
+        // Arrange
+        val read = notify(rui, "Pedido a si: SEGREDO-lido")
+        notify(rui, "Pedido a si: SEGREDO-novo")
+        notify(ana, "Plano de ação e riscos validados")
+        asTenant { repository.markRead(read, rui, tenant.value, java.time.Instant.now()) }
+
+        // Act
+        val facts = listed(rui)
+
+        // Assert
+        assertThat(facts!!.first().value).isEqualTo("2 (1 por ler)")
+        assertThat(facts.drop(1)).hasSize(2)
+        assertThat(facts[1].value).startsWith("por ler")
+        assertThat(facts[2].value).startsWith("lida")
+        assertThat(facts.text()).contains("Tarefa").doesNotContain("SEGREDO").doesNotContain("/org/").doesNotContain("Registo de ativos")
+    }
+
+    @Test
+    fun `list_my_notifications filters by status and keeps to the limit`() {
+        val read = notify(rui, "Pedido a si: a")
+        notify(rui, "Pedido a si: b")
+        notify(rui, "Pedido a si: c")
+        asTenant { repository.markRead(read, rui, tenant.value, java.time.Instant.now()) }
+
+        assertThat(listed(rui, mapOf("status" to "unread"))!!.drop(1)).hasSize(2)
+        assertThat(listed(rui, mapOf("status" to "read"))!!.drop(1)).hasSize(1)
+        assertThat(listed(rui, mapOf("limit" to 1))!!.drop(1)).hasSize(1)
+    }
+
+    @Test
+    fun `list_my_notifications is null without permission, without a person, for another organization and with no notices`() {
+        notify(rui, "Pedido a si: x")
+        val other = TenantId(UUID.randomUUID())
+
+        assertThat(listed(rui, granted = emptyArray())).isNull()
+        assertThat(listed(null)).isNull()
+        assertThat(listed(rui, requestTenant = other, callerTenant = tenant)).isNull()
+        assertThat(listed(rui, requestTenant = other, callerTenant = other)).isNull()
+        assertThat(listed("nobody-" + UUID.randomUUID())).isNull()
+    }
+
+    @Test
+    fun `list_my_notifications is offered with notification read`() {
+        assertThat(tool.spec.permission.resource).isEqualTo("notification")
+        assertThat(tool.spec.permission.action).isEqualTo("read")
+        assertThat(tool.spec.name).isEqualTo("list_my_notifications")
+    }
 }
 
 @SpringBootConfiguration
@@ -269,7 +339,7 @@ class NotificationsControllerIntegrationTest {
     RolePermissionRegistry::class, PluginRegistry::class,
     TenantWebConfig::class, TenantResolutionInterceptor::class, JwtTenantContext::class, AssignedTenantReader::class,
     HibernateTenantResolver::class, CorrelationIdFilter::class, ScopedCorrelationContext::class, AuditActor::class, JpaAuditTrail::class,
-    NotificationsPlugin::class, InAppNotifications::class, NotificationsController::class,
+    NotificationsPlugin::class, InAppNotifications::class, NotificationsController::class, ListMyNotificationsTool::class,
 )
 class NotificationsWebTestApplication {
     /** `role.sub.tenant[~tenant…]` (a Bearer token takes no comma): a consultant gets the `tenants` claim, anyone else `tenant_id`. */

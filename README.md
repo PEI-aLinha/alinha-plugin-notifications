@@ -33,6 +33,13 @@ Run the tests (from the main repo root):
 pnpm --filter @alinha/plugin-notifications typecheck
 ```
 
+## Analyst invitation e-mail (FR05)
+
+Implements organization's `InvitationMailer`: a new analyst invitation is e-mailed with the template
+`analyst-invitation` (Portuguese). The link is `<ALINHA_PUBLIC_URL>/onboarding/invitation#<token>` and is a secret
+e-mail param (`OutboxEmailService.sendWithSecrets`): held in memory until sent, never in the outbox row, the audit
+trail, events or logs.
+
 ## Deadline reminders (notifications#5)
 
 The assignee of an open task gets an e-mail and a notice in the bell when its deadline approaches, once per deadline
