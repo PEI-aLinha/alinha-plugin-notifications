@@ -12,6 +12,9 @@ consumes:         # events it consumes: e-mails and in-app notices (alinha#217, 
   - TaskAssigned
   - TaskCompleted
   - RoadmapValidated
+  - AssessmentReturned               # the consultant gave an assessment back: one bell notice, no e-mail
+  - TaskReminderRequested            # a reminder: bell notice only (the e-mail is notifications#23)
+  - ComplianceStateChanged           # evidence now fails controls: one in-app notice per evaluation, no e-mail
   - ConversationSubmittedForReview   # assistant replies awaiting a consultant (alinha#350)
   - ConversationReviewed
   - ConversationHandedOff            # a client asked a consultant for help in the assistant (alinha#379, ADR 0018)

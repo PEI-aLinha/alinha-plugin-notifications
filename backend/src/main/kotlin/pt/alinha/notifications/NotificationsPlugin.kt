@@ -19,7 +19,7 @@ class NotificationsPlugin : AlinhaPlugin {
         consumes = setOf(
             "ConsultantAssigned", "AssessmentSubmitted", "TaskAssigned", "TaskCompleted", "RoadmapValidated",
             "ConversationSubmittedForReview", "ConversationReviewed", "ConversationHandedOff",
-            "ConversationConsultantReplied",
+            "ConversationConsultantReplied", "ComplianceStateChanged", "AssessmentReturned", "TaskReminderRequested",
         ),
         permissions = setOf(READ, EDIT),
         // Everyone with an organization reads only their own notices: the queries filter by the caller, not the role.

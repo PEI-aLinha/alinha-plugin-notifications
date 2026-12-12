@@ -19,7 +19,9 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
+import pt.alinha.assessment.events.AssessmentReturned
 import pt.alinha.assessment.events.AssessmentSubmitted
+import pt.alinha.assessment.events.ComplianceStateChanged
 import pt.alinha.core.aigateway.ConversationConsultantReplied
 import pt.alinha.core.aigateway.ConversationHandedBack
 import pt.alinha.core.aigateway.ConversationHandedOff
@@ -49,6 +51,7 @@ import pt.alinha.notifications.internal.inapp.NotificationRepository
 import pt.alinha.organization.api.TaskStatus
 import pt.alinha.organization.api.TaskView
 import pt.alinha.organization.events.TaskAssigned
+import pt.alinha.organization.events.TaskReminderRequested
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Duration
@@ -635,6 +638,35 @@ class EventNotificationsIntegrationTest {
     }
 
     @Test
+    fun `a returned assessment shows in the Designated Officer's bell only, with no e-mail`() {
+        publish(AssessmentReturned(tenant, UUID.randomUUID(), UUID.randomUUID(), consultant))
+
+        val notice = awaitNotice("ana")
+        assertThat(notice.title).isEqualTo("A consultoria devolveu a avaliação para ser revista")
+        assertThat(notice.body).isEqualTo("Leia o comentário, ajuste as respostas e volte a submeter.")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}/assessment")
+        assertThat(notice.emailed).isFalse()
+        assertThat(inbox("rui")).isEmpty()
+        assertThat(inbox(consultant)).isEmpty()
+        assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
+    fun `a reminder shows in the assignee's bell only, naming the task and no e-mail`() {
+        val id = UUID.randomUUID()
+        taskApi.byTenant[tenant.value] = listOf(task(id))
+
+        publish(TaskReminderRequested(tenant, UUID.randomUUID(), id, "risk-assets-asset", "r-1", "rui", LocalDate.of(2026, 12, 18)))
+
+        val notice = awaitNotice("rui")
+        assertThat(notice.title).isEqualTo("Lembrete: Registar os ativos da empresa")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}/assets")
+        assertThat(notice.emailed).isFalse()
+        assertThat(inbox("ana")).isEmpty()
+        assertThat(deliveries()).isEmpty()
+    }
+
+    @Test
     fun `a submitted assessment shows in each consultant's bell`() {
         publish(AssessmentSubmitted(tenant, UUID.randomUUID(), UUID.randomUUID()))
 
@@ -678,6 +710,53 @@ class EventNotificationsIntegrationTest {
         assertThat(texts).noneMatch { GENDERED.containsMatchIn(it) }
     }
 
+    private fun stateChanged(newlyFailing: Set<String>, recovered: Set<String> = emptySet()) = ComplianceStateChanged(
+        tenant, UUID.randomUUID(), Instant.now(), UUID.randomUUID(), "nis2-qnrcs", newlyFailing, recovered,
+    )
+
+    @Test
+    fun `controls that new evidence fails give the Designated Officer one notice for the run, and no e-mail`() {
+        val event = stateChanged(setOf("PR.AA-1-B", "PR.PS-1-B", "PR.DS-1-B"))
+
+        publish(event)
+        val notice = awaitNotice("ana")
+        publish(event)
+
+        assertThat(notice.title).isEqualTo("3 medidas de segurança deixaram de estar cumpridas")
+        assertThat(notice.link).isEqualTo("/org/${tenant.value}/assessment/results")
+        assertThat(notice.kind).isEqualTo("assessment")
+        assertThat(notice.emailed).isFalse()
+        assertThat(notice.title + notice.body).doesNotContain("PR.AA")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(inbox("ana")).hasSize(1)
+            assertThat(inbox("rui")).isEmpty()
+            assertThat(deliveries()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `one failed control is told in the singular, and a recovery alone tells nobody`() {
+        publish(stateChanged(emptySet(), recovered = setOf("PR.AA-1-B")))
+        publish(stateChanged(setOf("PR.AA-1-B")))
+
+        assertThat(awaitNotice("ana").title).isEqualTo("1 medida de segurança deixou de estar cumprida")
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3))
+            .untilAsserted { assertThat(inbox("ana")).hasSize(1) }
+    }
+
+    @Test
+    fun `the tasks to fix those controls send no notice of their own`() {
+        publish(
+            TaskAssigned(
+                tenant, UUID.randomUUID(), UUID.randomUUID(), "assessment-control-fix", "nis2-qnrcs/PR.AA-1-B", "ana", null,
+            ),
+        )
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted {
+            assertThat(inbox("ana")).isEmpty()
+            assertThat(deliveries()).isEmpty()
+        }
+    }
 }
 
 @SpringBootConfiguration
