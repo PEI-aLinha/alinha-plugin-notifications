@@ -86,6 +86,7 @@ class FakeTaskApi(private val tenants: TenantContext) : TaskApi {
     override fun assign(assignment: TaskAssignment): TaskView = throw UnsupportedOperationException()
     override fun unassign(type: String, reference: String) = throw UnsupportedOperationException()
     override fun complete(type: String, reference: String) = throw UnsupportedOperationException()
+    override fun remind(type: String, reference: String) = throw UnsupportedOperationException()
 }
 
 /** Names people by `sub`; anyone not in [names] is removed, as the core answers for an unrelated subject. */

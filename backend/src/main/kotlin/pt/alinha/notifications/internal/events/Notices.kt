@@ -66,6 +66,20 @@ class Notices(
         )
     }
 
+    /**
+     * A notice in [person]'s bell only, no e-mail, keyed on [key]. Joins the caller's transaction, the one that
+     * [claim]ed [key].
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun show(key: String, person: Person, kind: NotificationKind, title: String, body: String, link: String) {
+        inApp.notify(
+            NewNotification(
+                recipient = person.subject, kind = kind, title = title, body = body, link = link, emailed = false,
+                eventKey = key,
+            ),
+        )
+    }
+
     /** The client in the consultant area (`/portfolio/:org`, whose slug is the tenant id, ADR 0006). */
     fun portfolioLink(tenant: TenantId) = "/portfolio/${tenant.value}"
 

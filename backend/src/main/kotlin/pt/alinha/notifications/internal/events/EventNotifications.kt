@@ -5,7 +5,9 @@ import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Component
 import org.springframework.transaction.event.TransactionalEventListener
 import org.springframework.transaction.support.TransactionTemplate
+import pt.alinha.assessment.events.AssessmentReturned
 import pt.alinha.assessment.events.AssessmentSubmitted
+import pt.alinha.assessment.events.ComplianceStateChanged
 import pt.alinha.assessment.events.RoadmapValidated
 import pt.alinha.core.aigateway.ConversationConsultantReplied
 import pt.alinha.core.aigateway.ConversationHandedOff
@@ -23,6 +25,7 @@ import pt.alinha.organization.api.OrganizationApi
 import pt.alinha.organization.api.TaskApi
 import pt.alinha.organization.events.ConsultantAssigned
 import pt.alinha.organization.events.TaskAssigned
+import pt.alinha.organization.events.TaskReminderRequested
 import pt.alinha.pluginapi.DomainEvent
 import java.time.Duration
 import java.time.Instant
@@ -98,6 +101,47 @@ class EventNotifications(
     }
 
     /**
+     * The Designated Officer learns that the consultant gave the assessment back with a comment, in the bell only (no
+     * new e-mail): the reason is read in the assessment, never copied here, and no consultant is named.
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: AssessmentReturned) = handle(
+        event,
+        key = "AssessmentReturned:${event.assessmentId}:${event.occurredAt}",
+        lookup = { officers() },
+    ) { officers ->
+        officers.forEach {
+            show(
+                it, NotificationKind.ASSESSMENT, ASSESSMENT_RETURNED, ASSESSMENT_RETURNED_BODY,
+                notices.clientLink(event.tenantId, "assessment"),
+            )
+        }
+    }
+
+    /**
+     * The assignee learns that the task is being asked about, in the bell only. The reminder e-mail is another listener's
+     * (notifications#23): this one uses its own key, so that one is never told "already handled".
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: TaskReminderRequested) = handle(
+        event,
+        key = "TaskReminderBell:${event.taskId}:${event.occurredAt}",
+        lookup = { members.members().firstOrNull { it.subject == event.assigneeId }?.let { Person(it.subject, it.email) } },
+    ) { assignee ->
+        if (assignee == null) {
+            log.warn("Task {} reminded to someone who is not a member: nobody told", event.taskId)
+            return@handle
+        }
+        val task = tasks.tasks(event.type).firstOrNull { it.id == event.taskId }
+        show(
+            assignee, NotificationKind.TASK, "Lembrete: ${fit(task?.title ?: task?.typeLabel ?: UNNAMED_TASK)}",
+            "${deadline(event.dueDate)}.", notices.clientLink(event.tenantId, task?.link ?: "tasks"),
+        )
+    }
+
+    /**
      * The Designated Officer learns that the consultant validated the action plan, so the client now sees it. Only
      * the e-mail names the validator: notices are kept with no end date, so the bell stores no one's name.
      */
@@ -118,10 +162,43 @@ class EventNotifications(
         }
     }
 
+    /**
+     * The Designated Officer learns that new evidence failed some controls: one notice in the bell per evaluation, not
+     * one per control, and no e-mail. A recovery alone tells nobody.
+     */
+    @Async(AsyncConfig.EXECUTOR)
+    @TransactionalEventListener
+    fun on(event: ComplianceStateChanged) {
+        val failing = event.newlyFailing.size
+        if (failing == 0) return
+        val title = if (failing == 1) {
+            "1 medida de segurança deixou de estar cumprida"
+        } else {
+            "$failing medidas de segurança deixaram de estar cumpridas"
+        }
+        handle(
+            event,
+            key = "ComplianceStateChanged:${event.assessmentId}:${event.occurredAt}",
+            lookup = { officers() },
+        ) { officers ->
+            officers.forEach {
+                show(
+                    it, NotificationKind.ASSESSMENT, title, COMPLIANCE_CHANGED_BODY,
+                    notices.clientLink(event.tenantId, "assessment/results"),
+                )
+            }
+        }
+    }
+
     /** The assignee, and nobody else, learns about the work given to them or its new due date (FR06, FR18). */
     @Async(AsyncConfig.EXECUTOR)
     @TransactionalEventListener
-    fun on(event: TaskAssigned) = handle(
+    fun on(event: TaskAssigned) {
+        // The tasks that fix failed controls are told once for all of them, by the ComplianceStateChanged notice.
+        if (event.type != CONTROL_FIX_TASK) assigned(event)
+    }
+
+    private fun assigned(event: TaskAssigned) = handle(
         event,
         key = "TaskAssigned:${event.taskId}:${event.occurredAt}",
         lookup = { members.members().firstOrNull { it.subject == event.assigneeId }?.let { Person(it.subject, it.email) } },
@@ -253,6 +330,9 @@ class EventNotifications(
         fun tell(
             person: Person, kind: NotificationKind, template: String, params: Map<String, String>, body: String, link: String,
         ) = notices.tell(key, person, kind, template, params, body, link)
+
+        fun show(person: Person, kind: NotificationKind, title: String, body: String, link: String) =
+            notices.show(key, person, kind, title, body, link)
     }
 
     private fun officers(): List<Person> =
@@ -298,6 +378,12 @@ class EventNotifications(
         /** How long an unread reply notice stands in for the following replies of the same conversation. */
         val REPLY_QUIET_PERIOD: Duration = Duration.ofHours(1)
         const val UNNAMED_TASK = "Nova tarefa"
+        /** The assessment plugin's task type for a control evidence now fails (its README, "Live state"). */
+        const val CONTROL_FIX_TASK = "assessment-control-fix"
+        const val COMPLIANCE_CHANGED_BODY =
+            "Uma verificação automática encontrou um problema. Veja o estado atual nos resultados."
+        const val ASSESSMENT_RETURNED = "A consultoria devolveu a avaliação para ser revista"
+        const val ASSESSMENT_RETURNED_BODY = "Leia o comentário, ajuste as respostas e volte a submeter."
         const val CONSULTANCY_TEAM = "A equipa de consultoria"
         const val ROADMAP_VALIDATED_BODY = "O plano de ação foi validado. Já pode ver os riscos da empresa."
     }
