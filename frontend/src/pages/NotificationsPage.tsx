@@ -3,12 +3,18 @@ import { useNavigate } from 'react-router'
 import type { NotificationDto, NotificationPageDto } from '@alinha/api-client'
 import { errorMessage, useApiQuery, useHost } from '@alinha/plugin-sdk'
 import { Button, EmptyState, ErrorState, PageHeader, SkeletonRows, useToast } from '@alinha/ui'
+import { PageAi, type AiQuestion } from '../PageAi'
 import { appPath } from '../notices/appPath'
 import { NoticeList } from '../notices/NoticeList'
 import { NOTICES_KEY, useMarkAllRead, useMarkRead, useNoticePages, useUnreadCount } from '../notices/queries'
 
 /** Most notices the portfolio list returns (the API's window, newest first across clients). */
 const PORTFOLIO_WINDOW = 100
+
+const AI_QUESTIONS: readonly [AiQuestion, ...AiQuestion[]] = [
+  { label: 'Resumir os avisos com IA', question: 'Resume-me, em poucas frases e em linguagem simples, os avisos que tenho por ler e o que me pedem.' },
+  { label: 'O que é mais urgente?', question: 'Dos meus avisos recentes, qual é o mais urgente e o que devo fazer a seguir?' },
+]
 
 const SUBTITLE = 'Avisos sobre o seu trabalho na plataforma.'
 
@@ -70,6 +76,8 @@ function OrganizationNotices() {
         <Empty />
       ) : (
         <>
+          {/* Only in an organization: the assistant answers about one organization's data, which the portfolio has none of. */}
+          <PageAi questions={AI_QUESTIONS} />
           <NoticeList notices={items} onOpen={open} />
           {notices.hasNextPage && (
             <Button
