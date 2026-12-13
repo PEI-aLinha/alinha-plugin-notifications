@@ -40,6 +40,8 @@ import pt.alinha.core.tenant.internal.TenantWebConfig
 import pt.alinha.core.access.Permissions
 import pt.alinha.core.aigateway.AssistantCaller
 import pt.alinha.core.aigateway.AssistantTool
+import pt.alinha.core.aigateway.internal.AssistantActions
+import pt.alinha.notifications.internal.assistant.NotificationAssistantActions
 import pt.alinha.notifications.NotificationsPlugin
 import pt.alinha.notifications.internal.assistant.ListMyNotificationsTool
 import pt.alinha.notifications.internal.inapp.InAppNotifications
@@ -327,6 +329,50 @@ class NotificationsControllerIntegrationTest {
         assertThat(tool.spec.permission.resource).isEqualTo("notification")
         assertThat(tool.spec.permission.action).isEqualTo("read")
         assertThat(tool.spec.name).isEqualTo("list_my_notifications")
+    }
+    private fun listedResult(sub: String, args: Map<String, Any?> = emptyMap()) =
+        asTenant { java.util.Optional.ofNullable((tool as AssistantTool).call(caller(sub, tenant, "notification:read"), args)) }.orElse(null)
+
+    @Test
+    fun `list_my_notifications names only the unread ones as records, by kind and date, with no text`() {
+        val read = notify(rui, "Pedido a si: SEGREDO-lido")
+        val unread = notify(rui, "Pedido a si: SEGREDO-novo")
+        notify(ana, "Plano de ação e riscos validados")
+        asTenant { repository.markRead(read, rui, tenant.value, java.time.Instant.now()) }
+
+        val entities = listedResult(rui)!!.entities
+
+        assertThat(entities).hasSize(1)
+        assertThat(entities.single().type).isEqualTo("notification")
+        assertThat(entities.single().id).isEqualTo(unread.toString())
+        assertThat(entities.single().label).startsWith("Tarefa de ").doesNotContain("SEGREDO")
+        assertThat(listedResult(rui, mapOf("status" to "read"))!!.entities).isEmpty()
+    }
+
+    @Test
+    fun `a mark-notification-read card needs a notice the tool showed and its endpoint marks only the caller's own`() {
+        val mine = notify(rui, "Pedido a si: ler")
+        val others = notify(ana, "Plano de ação e riscos validados")
+        val permissions = object : Permissions {
+            override fun has(resource: String, action: String) = resource == "notification"
+        }
+        val actions = AssistantActions(listOf(NotificationAssistantActions()), permissions)
+        fun propose(id: UUID, shown: List<pt.alinha.core.aigateway.AssistantEntity>) = actions.validate(
+            listOf(mapOf("actionId" to "mark-notification-read", "params" to mapOf("id" to id.toString()))),
+            listOf("mark-notification-read"), shown,
+        )
+        val shown = listedResult(rui)!!.entities
+
+        assertThat(propose(others, shown)).isEmpty()
+        assertThat(propose(mine, emptyList())).isEmpty()
+        val card = propose(mine, shown).single()
+        assertThat(card.summary).startsWith("Marcar a notificação «Tarefa de ").endsWith("» como lida.")
+        assertThat(card.request!!.method to card.request!!.path).isEqualTo("POST" to "/notifications/$mine/read")
+        mvc.post("/api" + card.request!!.path) { header("Authorization", bearer("analyst", rui)) }.andExpect { status { isNoContent() } }
+        assertThat(unread(rui)).isEqualTo(0)
+        mvc.post("/api" + propose(mine, shown).single().request!!.path) { header("Authorization", bearer("analyst", ana)) }
+            .andExpect { status { isNotFound() } }
+        assertThat(unread(ana, "responsible")).isEqualTo(1)
     }
 }
 

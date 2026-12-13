@@ -3,6 +3,7 @@ package pt.alinha.notifications.internal.assistant
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 import pt.alinha.core.aigateway.AssistantCaller
+import pt.alinha.core.aigateway.AssistantEntity
 import pt.alinha.core.aigateway.AssistantFact
 import pt.alinha.core.aigateway.AssistantParamSpec
 import pt.alinha.core.aigateway.AssistantParamType
@@ -16,6 +17,8 @@ import pt.alinha.notifications.internal.inapp.Notification
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** The record a notice is for the assistant's actions (mark-notification-read). */
+internal const val NOTIFICATION_ENTITY = "notification"
 private const val MAX_NOTIFICATIONS = 20
 private const val WINDOW = 100
 private val LISBON: ZoneId = ZoneId.of("Europe/Lisbon")
@@ -70,12 +73,17 @@ class ListMyNotificationsTool(
         val limit = args["limit"] as Int? ?: MAX_NOTIFICATIONS
         return AssistantToolResult(
             listOf(AssistantFact("Notificações encontradas", "${found.size} ($unread por ler)")) + found.take(limit).map(::fact),
+            // The records mark-notification-read may name: unread ones only, by kind and date (never their text).
+            found.take(limit).filter { it.readAt == null }.map { AssistantEntity(NOTIFICATION_ENTITY, it.id.toString(), label(it)) },
         )
     }
 
     private fun fact(notification: Notification): AssistantFact {
-        val day = LocalDate.ofInstant(notification.createdAt, LISBON)
         val state = if (notification.readAt == null) "por ler" else "lida"
-        return AssistantFact(KIND_LABELS[notification.kind] ?: "Notificação", "$state, de $day")
+        return AssistantFact(KIND_LABELS[notification.kind] ?: "Notificação", "$state, de ${day(notification)}")
     }
+
+    private fun label(notification: Notification) = "${KIND_LABELS[notification.kind] ?: "Notificação"} de ${day(notification)}"
+
+    private fun day(notification: Notification): LocalDate = LocalDate.ofInstant(notification.createdAt, LISBON)
 }
