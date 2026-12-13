@@ -53,7 +53,14 @@ The assignee of an open task gets an e-mail and a notice in the bell when its de
 | `alinha.notifications.reminders.cron` | `0 0 8-20 * * *` | when it runs (Lisbon time); `-` turns the reminders off |
 
 Task deadlines come from organization's `TaskAssigned` and `TaskCompleted` (table `task_deadline`); each task is
-checked again through `TaskApi` before its reminder goes. Roadmap actions have no due dates yet.
+checked again through `TaskApi` before its reminder goes.
+
+## Failed controls (assessment's live state)
+
+`ComplianceStateChanged` with newly failing controls gives the Designated Officer one notice in the bell per
+evaluation, linking to `/org/<org>/assessment/results`, with no e-mail and no control ids in the text. A recovery alone
+tells nobody. The tasks that fix those controls (`assessment-control-fix`) send no notice of their own on
+`TaskAssigned`.
 
 ## Assistant notices (alinha#379, ADR 0018)
 

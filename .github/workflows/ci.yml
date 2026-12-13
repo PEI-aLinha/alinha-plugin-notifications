@@ -14,9 +14,11 @@ permissions:
 
 jobs:
   ci:
-    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@main
+    # Coordinated change with root branch feat/close-the-loop: back to @main, in uses: and main-ref, once the root is merged.
+    uses: PEI-aLinha/alinha/.github/workflows/plugin-ci.yml@feat/close-the-loop
     with:
       plugin-path: plugins/feature/notifications
+      main-ref: feat/close-the-loop
       gradle-project: notifications
       npm-package: "@alinha/plugin-notifications"
     secrets:
