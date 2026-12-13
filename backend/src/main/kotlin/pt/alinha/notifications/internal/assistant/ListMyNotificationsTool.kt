@@ -80,8 +80,11 @@ class ListMyNotificationsTool(
 
     private fun fact(notification: Notification): AssistantFact {
         val state = if (notification.readAt == null) "por ler" else "lida"
-        return AssistantFact(KIND_LABELS[notification.kind] ?: "Notificação", "$state, de ${day(notification)}")
+        return AssistantFact(KIND_LABELS[notification.kind] ?: "Notificação", "$state, de ${day(notification)}${idSuffix(notification)}")
     }
+
+    /** Only unread notices can be marked as read, so only they carry the id the action's `id` param needs. */
+    private fun idSuffix(notification: Notification) = if (notification.readAt == null) "; id=${notification.id}" else ""
 
     private fun label(notification: Notification) = "${KIND_LABELS[notification.kind] ?: "Notificação"} de ${day(notification)}"
 

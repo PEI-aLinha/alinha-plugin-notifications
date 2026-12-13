@@ -296,7 +296,7 @@ class NotificationsControllerIntegrationTest {
         assertThat(facts!!.first().value).isEqualTo("2 (1 por ler)")
         assertThat(facts.drop(1)).hasSize(2)
         assertThat(facts[1].value).startsWith("por ler")
-        assertThat(facts[2].value).startsWith("lida")
+        assertThat(facts[2].value).startsWith("lida").doesNotContain("id=")
         assertThat(facts.text()).contains("Tarefa").doesNotContain("SEGREDO").doesNotContain("/org/").doesNotContain("Registo de ativos")
     }
 
@@ -345,6 +345,7 @@ class NotificationsControllerIntegrationTest {
         assertThat(entities).hasSize(1)
         assertThat(entities.single().type).isEqualTo("notification")
         assertThat(entities.single().id).isEqualTo(unread.toString())
+        assertThat(listedResult(rui)!!.facts.single { it.value.startsWith("por ler") }.value).endsWith("id=$unread")
         assertThat(entities.single().label).startsWith("Tarefa de ").doesNotContain("SEGREDO")
         assertThat(listedResult(rui, mapOf("status" to "read"))!!.entities).isEmpty()
     }
