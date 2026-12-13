@@ -137,3 +137,33 @@ describe('NotificationsPage in the consultant portfolio', () => {
     expect(await screen.findByRole('heading', { name: 'Sem notificações' })).toBeInTheDocument()
   })
 })
+
+describe('NotificationsPage AI questions', () => {
+  const reply = { id: 'c1', messages: [{ role: 'assistant', text: 'O aviso mais urgente é o dos ativos.', sources: [], organizationSources: [], notAnswered: false, heldForReview: false, createdAt: '2026-12-14T10:00:00Z' }] }
+  const routes = () => ({ [LIST]: page([notice()]), 'POST /assistant/conversations': { id: 'c1', messages: [] }, '/assistant/conversations/c1/messages': reply })
+
+  it('sends the question clicked to the assistant', async () => {
+    const api = fakeApi(routes())
+    renderWithHost(<NotificationsPage />, { host: { api } })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'O que é mais urgente?' }))
+
+    expect(await screen.findByText('O aviso mais urgente é o dos ativos.')).toBeInTheDocument()
+    const [, init] = api.mock.calls.find(([path]) => path === '/assistant/conversations/c1/messages')!
+    expect(JSON.parse((init as RequestInit).body as string).text).toMatch(/qual é o mais urgente/)
+  })
+
+  it('does not offer it to someone who may not use the assistant', async () => {
+    renderWithHost(<NotificationsPage />, { host: { api: fakeApi(routes()), can: (resource) => resource !== 'conversation' } })
+
+    await screen.findByRole('list', { name: 'Notificações' })
+    expect(screen.queryByRole('button', { name: 'O que é mais urgente?' })).not.toBeInTheDocument()
+  })
+
+  it('does not offer it when there are no notices', async () => {
+    renderWithHost(<NotificationsPage />, { host: { api: fakeApi({ [LIST]: page([]) }) } })
+
+    await screen.findByRole('heading', { name: 'Sem notificações' })
+    expect(screen.queryByRole('button', { name: 'O que é mais urgente?' })).not.toBeInTheDocument()
+  })
+})
